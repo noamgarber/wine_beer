@@ -1,0 +1,35 @@
+# Virtual environment
+venv/
+.venv/
+
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local SQLite database & environment secrets
+*.db
+*.sqlite
+*.sqlite3
+.env
+
+# Logs & OS files
+*.log
+.DS_Store# Virtual environment
+venv/
+.venv/
+
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local SQLite database & environment secrets
+*.db
+*.sqlite
+*.sqlite3
+.env
+
+# Logs & OS files
+*.log
+.DS_Store
