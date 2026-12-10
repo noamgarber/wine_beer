@@ -1,6 +1,8 @@
 from functools import wraps
 import logging
 import os
+from ai_client import AIClient, AIClientError, AIConfig
+from file_manager import FileManager, FileManagerError
 from flask import (
     Flask,
     flash,
@@ -8,10 +10,10 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_from_directory,
     session,
     url_for,
 )
-from werkzeug.utils import secure_filename
 from models import Role, User, db, seed_default_roles
 
 logging.basicConfig(
@@ -40,11 +42,16 @@ def create_app() -> Flask:
   default_db_uri = f"sqlite:///{os.path.join(base_dir, 'wine_beer.db')}"
 
   app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", "dev-secret-change-me")
-  app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv("DATABASE_URL", default_db_uri)
+  app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv(
+      "DATABASE_URL", default_db_uri
+  )
   app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
   app.config["SESSION_COOKIE_HTTPONLY"] = True
   app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
   app.config["UPLOAD_BASE_DIR"] = os.getenv("UPLOAD_BASE_DIR", UPLOAD_BASE_DIR)
+  app.config["AI_CONFIG_FILE"] = os.getenv(
+      "AI_CONFIG_FILE", os.path.join(base_dir, "config", "ai_config.json")
+  )
 
   db.init_app(app)
 
@@ -52,23 +59,23 @@ def create_app() -> Flask:
     db.create_all()
     seed_default_roles()
 
-  def _user_upload_dir(user_id: int) -> str:
-    return os.path.join(app.config["UPLOAD_BASE_DIR"], str(user_id))
+  ai_config = AIConfig.from_file(app.config["AI_CONFIG_FILE"], base_dir=base_dir)
+  ai_client = AIClient(ai_config)
+  file_manager = FileManager(
+      upload_base_dir=app.config["UPLOAD_BASE_DIR"],
+      ai_client=ai_client,
+  )
 
   @app.get("/")
   @login_required
   def index():
     user = session["user"]
-    uploaded_files = []
-
-    if user.get("role") == "IEP":
-      user_dir = _user_upload_dir(user["id"])
-      if os.path.isdir(user_dir):
-        uploaded_files = sorted(
-            f for f in os.listdir(user_dir) if os.path.isfile(os.path.join(user_dir, f))
-        )
-
-    return render_template("index.html", user=user, uploaded_files=uploaded_files)
+    file_entries = (
+        file_manager.list_user_files(user["id"])
+        if user.get("role") == "IEP"
+        else []
+    )
+    return render_template("index.html", user=user, file_entries=file_entries)
 
   @app.post("/upload")
   @login_required
@@ -78,25 +85,60 @@ def create_app() -> Flask:
       flash("Only IEP users are allowed to upload files.", "error")
       return redirect(url_for("index"))
 
-    file = request.files.get("file")
-    if not file or not file.filename:
-      flash("Please choose a file to upload.", "error")
-      return redirect(url_for("index"))
+    try:
+      safe_name = file_manager.save_uploaded_file(
+          user["id"], request.files.get("file")
+      )
+      logger.info(
+          "User '%s' (id=%s) uploaded file '%s'",
+          user["email"],
+          user["id"],
+          safe_name,
+      )
+      flash(f"File '{safe_name}' uploaded successfully.", "success")
+    except FileManagerError as exc:
+      flash(str(exc), "error")
 
-    safe_name = secure_filename(file.filename)
-    if not safe_name:
-      flash("Invalid file name.", "error")
-      return redirect(url_for("index"))
-
-    user_dir = _user_upload_dir(user["id"])
-    os.makedirs(user_dir, exist_ok=True)
-
-    destination = os.path.join(user_dir, safe_name)
-    file.save(destination)
-
-    logger.info("User '%s' (id=%s) uploaded file to '%s'", user["email"], user["id"], destination)
-    flash(f"File '{safe_name}' uploaded successfully.", "success")
     return redirect(url_for("index"))
+
+  @app.post("/process/<filename>")
+  @login_required
+  def process_file(filename: str):
+    user = session["user"]
+    if user.get("role") != "IEP":
+      flash("Only IEP users are allowed to process files.", "error")
+      return redirect(url_for("index"))
+
+    try:
+      out_name = file_manager.process_user_file(user["id"], filename)
+      logger.info(
+          "User '%s' processed '%s' -> '%s'", user["email"], filename, out_name
+      )
+      flash(f"Processed '{filename}' and generated '{out_name}'.", "success")
+    except (FileManagerError, AIClientError) as exc:
+      logger.error("File processing failed for '%s': %s", filename, exc)
+      flash(f"Processing failed: {exc}", "error")
+
+    return redirect(url_for("index"))
+
+  @app.get("/download/<output_filename>")
+  @login_required
+  def download_file(output_filename: str):
+    user = session["user"]
+    if user.get("role") != "IEP":
+      flash("Access denied.", "error")
+      return redirect(url_for("index"))
+
+    try:
+      processed_dir, safe_out_name = file_manager.resolve_download_file(
+          user["id"], output_filename
+      )
+      return send_from_directory(
+          processed_dir, safe_out_name, as_attachment=True
+      )
+    except FileManagerError as exc:
+      flash(str(exc), "error")
+      return redirect(url_for("index"))
 
   @app.route("/login", methods=["GET", "POST"])
   def login():
@@ -145,7 +187,11 @@ def create_app() -> Flask:
           "role_id": role_id_raw,
       }
 
-      selected_role = db.session.get(Role, int(role_id_raw)) if role_id_raw.isdigit() else None
+      selected_role = (
+          db.session.get(Role, int(role_id_raw))
+          if role_id_raw.isdigit()
+          else None
+      )
 
       if not name or not last_name or not email or not password or not selected_role:
         flash("Please complete all fields and select a valid role.", "error")
@@ -162,7 +208,11 @@ def create_app() -> Flask:
         db.session.add(new_user)
         db.session.commit()
 
-        logger.info("Registered new user '%s' with role '%s'", new_user.email, selected_role.name)
+        logger.info(
+            "Registered new user '%s' with role '%s'",
+            new_user.email,
+            selected_role.name,
+        )
         flash("Account created successfully. Please sign in.", "success")
         return redirect(url_for("login"))
 
@@ -176,6 +226,28 @@ def create_app() -> Flask:
   @app.get("/health")
   def health():
     return jsonify({"status": "healthy"}), 200
+
+  # Ariel stuff
+  # Path to your copied React dist folder
+  react_dist_dir = os.path.join(
+      os.path.dirname(os.path.abspath(__file__)), "dist"
+  )
+
+  @app.route("/app")
+  @app.route("/app/")
+  @app.route("/app/<path:path>")
+  def serve_react_app(path=""):
+    if path != "" and os.path.exists(os.path.join(react_dist_dir, path)):
+      return send_from_directory(react_dist_dir, path)
+    return send_from_directory(react_dist_dir, "index.html")
+
+  @app.get("/api/user")
+  def get_current_user():
+    user = session.get("user")
+    if not user:
+      return jsonify({"authenticated": False, "user": None}), 401
+
+    return jsonify({"authenticated": True, "user": user}), 200
 
   return app
 

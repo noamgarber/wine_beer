@@ -33,3 +33,5 @@ __pycache__/
 # Logs & OS files
 *.log
 .DS_Store
+
+config/gemini_api_key.txt

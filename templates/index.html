@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dashboard — Wine &amp; Beer</title>
     <style>
-        * { box-sizing: border-box; }
+        *, *::before, *::after { box-sizing: border-box; }
         body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             background: #f6f3ef;
@@ -97,6 +97,14 @@
         button:hover {
             background-color: #5c200b;
         }
+        .btn-secondary {
+            background-color: #3b2f2b;
+            padding: 7px 14px;
+            font-size: 0.88rem;
+        }
+        .btn-secondary:hover {
+            background-color: #241c1a;
+        }
         .alert {
             padding: 10px 14px;
             border-radius: 8px;
@@ -113,13 +121,38 @@
             color: #03543f;
             border: 1px solid #84e1bc;
         }
-        ul.file-list {
-            margin: 12px 0 0;
-            padding-left: 20px;
+        .file-card {
+            background: #fff;
+            border: 1px solid #e5ddd2;
+            border-radius: 8px;
+            padding: 12px 14px;
+            margin-top: 10px;
         }
-        ul.file-list li {
-            margin-bottom: 6px;
+        .file-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+        }
+        .file-name {
+            font-weight: 600;
             color: #3b2f2b;
+            word-break: break-all;
+        }
+        .generated-link-row {
+            margin-top: 8px;
+            padding-top: 8px;
+            border-top: 1px dashed #e5ddd2;
+            font-size: 0.9rem;
+            color: #5c4e48;
+        }
+        .generated-link-row a {
+            color: #7c2d12;
+            font-weight: 600;
+            text-decoration: none;
+        }
+        .generated-link-row a:hover {
+            text-decoration: underline;
         }
     </style>
 </head>
@@ -155,20 +188,33 @@
                     </div>
                 </form>
 
-                {% if uploaded_files %}
+                {% if file_entries %}
                     <h3 style="margin: 18px 0 6px; font-size: 1rem; color: #3b2f2b;">Uploaded Files</h3>
-                    <ul class="file-list">
-                        {% for fname in uploaded_files %}
-                            <li>{{ fname }}</li>
-                        {% endfor %}
-                    </ul>
+                    {% for item in file_entries %}
+                        <div class="file-card">
+                            <div class="file-top">
+                                <span class="file-name">{{ item.name }}</span>
+                                <form method="POST" action="{{ url_for('process_file', filename=item.name) }}">
+                                    <button type="submit" class="btn-secondary">Process</button>
+                                </form>
+                            </div>
+                            {% if item.output_name %}
+                                <div class="generated-link-row">
+                                    Generated file:
+                                    <a href="{{ url_for('download_file', output_filename=item.output_name) }}">
+                                        Download {{ item.output_name }}
+                                    </a>
+                                </div>
+                            {% endif %}
+                        </div>
+                    {% endfor %}
                 {% endif %}
             </div>
         {% else %}
             <div class="panel">
                 <h2>Workspace</h2>
                 <p style="margin: 0; color: #5c4e48;">
-                    Signed in as <strong>{{ user.role }}</strong>. File upload is available for <strong>IEP</strong> users.
+                    Signed in as <strong>{{ user.role }}</strong>. File upload and processing are available for <strong>IEP</strong> users.
                 </p>
             </div>
         {% endif %}
