@@ -280,7 +280,7 @@ def create_app() -> Flask:
     return jsonify({"error": "Invalid email or password."}), 401
 
 
-  @app.get("/api/logout")
+  @app.get("/api/logout", methods=["POST"])
   def api_logout():
     session.pop("user", None)
     return jsonify({"authenticated": False}), 200
