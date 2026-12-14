@@ -249,6 +249,13 @@ def create_app() -> Flask:
 
     return jsonify({"authenticated": True, "user": user}), 200
 
+  @app.get("/api/files")
+  def get_files():
+    user = session.get("user")
+    if not user:
+      return jsonify({"authenticated": False}), 401
+    return jsonify(file_manager.list_user_files(user["id"])), 200
+  
   return app
 
 
