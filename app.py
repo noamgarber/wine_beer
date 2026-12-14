@@ -306,6 +306,25 @@ def create_app() -> Flask:
     except FileManagerError as exc:
       return jsonify({"error": str(exc)}), 400
 
+
+  @app.post("/api/process/<filename>")
+  @login_required
+  def api_process_file(filename: str):
+    user = session["user"]
+    if user.get("role") != "IEP":
+      return jsonify({"error": "Only IEP users are allowed to process files."}), 403
+
+    try:
+      out_name = file_manager.process_user_file(user["id"], filename)
+      logger.info(
+          "User '%s' processed '%s' -> '%s'", user["email"], filename, out_name
+      )
+      return jsonify({"message": f"Processed '{filename}' and generated '{out_name}'."}), 200
+    except (FileManagerError, AIClientError) as exc:
+      logger.error("File processing failed for '%s': %s", filename, exc)
+      return jsonify({"error": f"Processing failed: {exc}"}), 400
+
+
   return app
 
 
