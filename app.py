@@ -325,6 +325,28 @@ def create_app() -> Flask:
       return jsonify({"error": f"Processing failed: {exc}"}), 400
 
 
+  @app.post("/api/upload")
+  @login_required
+  def api_upload_file():
+    user = session["user"]
+    if user.get("role") != "IEP":
+      return jsonify({"error": "Only IEP users are allowed to upload files."}), 403
+
+    try:
+      safe_name = file_manager.save_uploaded_file(
+          user["id"], request.files.get("file")
+      )
+      logger.info(
+          "User '%s' (id=%s) uploaded file '%s'",
+          user["email"],
+          user["id"],
+          safe_name,
+      )
+      return jsonify({"message": f"File '{safe_name}' uploaded successfully."}), 200
+    except FileManagerError as exc:
+      return jsonify({"error": str(exc)}), 400
+
+
   return app
 
 
