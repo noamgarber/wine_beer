@@ -242,6 +242,7 @@ def create_app() -> Flask:
     return send_from_directory(react_dist_dir, "index.html")
 
   @app.get("/api/user")
+  @login_required
   def get_current_user():
     user = session.get("user")
     if not user:
@@ -250,6 +251,7 @@ def create_app() -> Flask:
     return jsonify({"authenticated": True, "user": user}), 200
 
   @app.get("/api/files")
+  @login_required
   def get_files():
     user = session.get("user")
     if not user:
@@ -281,10 +283,28 @@ def create_app() -> Flask:
 
 
   @app.route("/api/logout", methods=["POST"])
+  @login_required
   def api_logout():
     session.pop("user", None)
     return jsonify({"authenticated": False}), 200
 
+
+  @app.get("/api/download/<output_filename>")
+  @login_required
+  def api_download_file(output_filename: str):
+    user = session["user"]
+    if user.get("role") != "IEP":
+      return jsonify({"error": "Access denied."}), 403
+
+    try:
+      processed_dir, safe_out_name = file_manager.resolve_download_file(
+          user["id"], output_filename
+      )
+      return send_from_directory(
+          processed_dir, safe_out_name, as_attachment=True
+      )
+    except FileManagerError as exc:
+      return jsonify({"error": str(exc)}), 400
 
   return app
 
