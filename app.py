@@ -257,30 +257,27 @@ def create_app() -> Flask:
     return jsonify(file_manager.list_user_files(user["id"])), 200
   
   
-  @app.route("/api/login", methods=["GET"])
+  @app.route("/api/login", methods=["POST"])
   def api_login():
     if session.get("user"):
-      return True
+      return jsonify({"authenticated": True}), 200
 
-    if request.method == "POST":
-      email = request.form.get("email", "").strip().lower()
-      password = request.form.get("password", "")
+    data = request.get_json(silent=True) or {}
+    email = data.get("email", "").strip().lower()
+    password = data.get("password", "")
 
-      user = User.query.filter_by(email=email).first()
-      if user and user.check_password(password):
-        session["user"] = {
-            "id": user.id,
-            "name": user.name,
-            "last_name": user.last_name,
-            "email": user.email,
-            "role": user.role.name,
-        }
-        logger.info("User '%s' logged in", user.email)
-        return redirect(url_for("index"))
-
-      flash("Invalid email or password.", "error")
-
-    return render_template("login.html")
+    user = User.query.filter_by(email=email).first()
+    if user and user.check_password(password):
+      session["user"] = {
+          "id": user.id,
+          "name": user.name,
+          "last_name": user.last_name,
+          "email": user.email,
+          "role": user.role.name,
+      }
+      logger.info("User '%s' logged in", user.email)
+      return jsonify({"authenticated": True}), 200
+    return jsonify({"error": "Invalid email or password."}), 401
 
   return app
 
