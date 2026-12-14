@@ -256,6 +256,32 @@ def create_app() -> Flask:
       return jsonify({"authenticated": False}), 401
     return jsonify(file_manager.list_user_files(user["id"])), 200
   
+  
+  @app.route("/api/login", methods=["GET"])
+  def api_login():
+    if session.get("user"):
+      return True
+
+    if request.method == "POST":
+      email = request.form.get("email", "").strip().lower()
+      password = request.form.get("password", "")
+
+      user = User.query.filter_by(email=email).first()
+      if user and user.check_password(password):
+        session["user"] = {
+            "id": user.id,
+            "name": user.name,
+            "last_name": user.last_name,
+            "email": user.email,
+            "role": user.role.name,
+        }
+        logger.info("User '%s' logged in", user.email)
+        return redirect(url_for("index"))
+
+      flash("Invalid email or password.", "error")
+
+    return render_template("login.html")
+
   return app
 
 
