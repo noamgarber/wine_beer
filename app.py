@@ -281,9 +281,10 @@ def create_app() -> Flask:
 
 
   @app.get("/api/logout")
-  def logout():
+  def api_logout():
     session.pop("user", None)
     return jsonify({"authenticated": False}), 200
+
 
   return app
 
