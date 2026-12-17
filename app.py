@@ -1,7 +1,15 @@
 from functools import wraps
 import logging
+import mimetypes
 import os
 from ai_client import AIClient, AIClientError, AIConfig
+from app_helpers import (
+    api_login_required,
+    apply_processed_report,
+    owned_project,
+    path_is_inside,
+    project_to_dict,
+)
 from file_manager import FileManager, FileManagerError
 from flask import (
     Flask,
@@ -10,11 +18,13 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_file,
     send_from_directory,
     session,
     url_for,
 )
-from models import Role, User, db, seed_default_roles
+from models import Project, Role, User, db, seed_default_roles
+from werkzeug.utils import secure_filename
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO"),
@@ -346,6 +356,112 @@ def create_app() -> Flask:
     except FileManagerError as exc:
       return jsonify({"error": str(exc)}), 400
 
+  @app.get("/api/projects")
+  @api_login_required
+  def list_projects():
+    user = session["user"]
+    projects = (
+        Project.query.filter_by(user_id=user["id"])
+        .order_by(Project.created_at.desc(), Project.id.desc())
+        .all()
+    )
+    return jsonify({
+        "projects": [project_to_dict(project) for project in projects]
+    }), 200
+
+  @app.post("/api/projects")
+  @api_login_required
+  def create_project():
+    user = session["user"]
+    name = (request.form.get("name") or "").strip()
+    report = request.files.get("report")
+    if not name or report is None or not report.filename:
+      return jsonify({
+          "error": "A project name and report file are required."
+      }), 400
+    if len(name) > 200:
+      return jsonify({
+          "error": "Project name must be 200 characters or fewer."
+      }), 400
+
+    safe_name = secure_filename(report.filename)
+    if not safe_name:
+      return jsonify({"error": "Invalid file name."}), 400
+
+    project = Project(
+        user_id=user["id"],
+        name=name,
+        report_file_name=safe_name,
+        report_path="",
+    )
+    db.session.add(project)
+    try:
+      db.session.flush()
+      dest_dir = os.path.join(
+          app.config["UPLOAD_BASE_DIR"],
+          str(user["id"]),
+          "projects",
+          str(project.id),
+      )
+      os.makedirs(dest_dir, exist_ok=True)
+      dest_path = os.path.join(dest_dir, safe_name)
+      report.save(dest_path)
+      project.report_path = dest_path
+      db.session.commit()
+    except OSError as exc:
+      db.session.rollback()
+      logger.error("Failed to store project report: %s", exc)
+      return jsonify({"error": "Could not store the report file."}), 400
+
+    apply_processed_report(project, project.report_path, ai_client)
+    logger.info(
+        "User '%s' created project %s '%s'",
+        user["email"],
+        project.id,
+        project.name,
+    )
+    return jsonify({
+        "project": project_to_dict(project, include_processed=True)
+    }), 201
+
+  @app.get("/api/projects/<project_id>")
+  @api_login_required
+  def get_project(project_id: str):
+    project = owned_project(project_id)
+    if project is None:
+      return jsonify({"error": "Project not found."}), 404
+    return jsonify({
+        "project": project_to_dict(project, include_processed=True)
+    }), 200
+
+  @app.get("/api/projects/<project_id>/report")
+  @api_login_required
+  def get_project_report(project_id: str):
+    project = owned_project(project_id)
+    if project is None or not project.report_path:
+      return jsonify({"error": "Report not found."}), 404
+    if not path_is_inside(project.report_path, app.config["UPLOAD_BASE_DIR"]):
+      return jsonify({"error": "Report not found."}), 404
+    if not os.path.isfile(project.report_path):
+      return jsonify({"error": "Report not found."}), 404
+
+    mime_type = mimetypes.guess_type(project.report_file_name or "")[0]
+    if not mime_type:
+      mime_type = "application/octet-stream"
+    download_name = project.report_file_name or os.path.basename(
+        project.report_path
+    )
+    response = send_file(
+        project.report_path,
+        mimetype=mime_type,
+        as_attachment=False,
+        download_name=download_name,
+        conditional=True,
+    )
+    response.headers["Content-Disposition"] = (
+        f'inline; filename="{download_name}"'
+    )
+    return response
 
   return app
 
