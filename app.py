@@ -305,14 +305,17 @@ def create_app() -> Flask:
     name = data.get("name", "").strip()
     last_name = data.get("last_name", "").strip()
     email = data.get("email", "").strip().lower()
-    role_id_raw = data.get("role_id", "").strip()
+    role_id_raw = data.get("role_id")
     password = data.get("password", "")
 
-    selected_role = (
-        db.session.get(Role, int(role_id_raw))
-        if role_id_raw.isdigit()
-        else None
-    )
+    if isinstance(role_id_raw, int) and not isinstance(role_id_raw, bool):
+      role_id = role_id_raw
+    elif isinstance(role_id_raw, str) and role_id_raw.isdigit():
+      role_id = int(role_id_raw)
+    else:
+      role_id = None
+
+    selected_role = db.session.get(Role, role_id) if role_id is not None else None
 
     if not name or not last_name or not email or not password or not selected_role:
       return jsonify({"error": "Please complete all fields and select a valid role."}), 400
