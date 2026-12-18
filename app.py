@@ -294,8 +294,8 @@ def create_app() -> Flask:
 
   @app.route("/api/roles", methods=["GET"])
   def api_roles():
-    roles = Role.query.list()
-    return jsonify({roles: roles}), 200
+    roles = Role.query.order_by(Role.name.asc()).all()
+    return jsonify([{"id": role.id, "name": role.name} for role in roles]), 200
 
   @app.route("/api/register", methods=["POST"])
   def api_register():
