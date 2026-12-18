@@ -292,6 +292,52 @@ def create_app() -> Flask:
     return jsonify({"error": "Invalid email or password."}), 401
 
 
+  @app.route("/api/roles", methods=["POST"])
+  def api_roles():
+    roles = Role.query.list()
+    return jsonify({roles: roles}), 200
+
+  @app.route("/api/register", methods=["POST"])
+  def api_register():
+    if session.get("user"):
+      return jsonify({"error": "You are already logged in."}), 400
+
+    data = request.get_json(silent=True) or {}
+    name = data.get("name", "").strip()
+    last_name = data.get("last_name", "").strip()
+    email = data.get("email", "").strip().lower()
+    role_id_raw = data.get("role_id", "").strip()
+    password = data.get("password", "")
+
+    selected_role = (
+        db.session.get(Role, int(role_id_raw))
+        if role_id_raw.isdigit()
+        else None
+    )
+
+    if not name or not last_name or not email or not password or not selected_role:
+      return jsonify({"error": "Please complete all fields and select a valid role."}), 400
+    elif User.query.filter_by(email=email).first():
+      return jsonify({"error": "An account with this email already exists."}), 400
+    else:
+      new_user = User(
+          name=name,
+          last_name=last_name,
+          email=email,
+          role_id=selected_role.id,
+      )
+      new_user.set_password(password)
+      db.session.add(new_user)
+      db.session.commit()
+
+      logger.info(
+          "Registered new user '%s' with role '%s'",
+          new_user.email,
+          selected_role.name,
+      )
+      return jsonify({"authenticated": True}), 200
+
+
   @app.route("/api/logout", methods=["POST"])
   @login_required
   def api_logout():
