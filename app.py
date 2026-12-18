@@ -292,7 +292,7 @@ def create_app() -> Flask:
     return jsonify({"error": "Invalid email or password."}), 401
 
 
-  @app.route("/api/roles", methods=["POST"])
+  @app.route("/api/roles", methods=["GET"])
   def api_roles():
     roles = Role.query.list()
     return jsonify({roles: roles}), 200
