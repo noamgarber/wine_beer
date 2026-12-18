@@ -218,6 +218,14 @@ def create_app() -> Flask:
         db.session.add(new_user)
         db.session.commit()
 
+        session["user"] = {
+            "id": new_user.id,
+            "name": new_user.name,
+            "last_name": new_user.last_name,
+            "email": new_user.email,
+            "role": selected_role.name,
+        }
+
         logger.info(
             "Registered new user '%s' with role '%s'",
             new_user.email,

@@ -35,3 +35,5 @@ __pycache__/
 .DS_Store
 
 config/gemini_api_key.txt
+
+.github
