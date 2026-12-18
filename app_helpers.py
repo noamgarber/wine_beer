@@ -1,25 +1,13 @@
 from datetime import datetime, timezone
-from functools import wraps
 import json
 import logging
 import os
 import re
 
 from ai_client import AIClientError
-from flask import jsonify, session
 from models import Project, db
 
 logger = logging.getLogger(__name__)
-
-
-def api_login_required(view_func):
-  @wraps(view_func)
-  def wrapped(*args, **kwargs):
-    if not session.get("user"):
-      return jsonify({"error": "Authentication required."}), 401
-    return view_func(*args, **kwargs)
-
-  return wrapped
 
 
 def iso_utc(value: datetime) -> str:
