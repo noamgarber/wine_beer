@@ -33,8 +33,6 @@ def create_app() -> Flask:
   app.config["AI_CONFIG_FILE"] = os.getenv(
       "AI_CONFIG_FILE", os.path.join(base_dir, "config", "ai_config.json")
   )
-  app.config["DATA_MIGRATION_TOKEN"] = "1234"
-
   db.init_app(app)
 
   with app.app_context():

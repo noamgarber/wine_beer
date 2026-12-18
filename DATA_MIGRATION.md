@@ -23,12 +23,10 @@ data have been migrated.
 ## Browser migration endpoint
 
 The app exposes `/admin/data-migration` for a one-time migration of an existing
-file-based SQLite database. Set `DATA_MIGRATION_TOKEN` to a random secret of at
-least 32 characters, deploy the updated app, and open that URL in a browser.
-The GET displays a confirmation form; submitting the form sends a token-
-protected POST that makes the changes. The GET itself does not mutate data.
-After a successful run, remove `DATA_MIGRATION_TOKEN` from the environment and
-restart the app so the endpoint is disabled.
+file-based SQLite database. Open that URL in a browser and the GET runs the
+migration immediately, returning a JSON result. The endpoint has no
+authentication or confirmation step. Keep it inaccessible to untrusted users
+and remove it after the migration.
 
 The endpoint creates one `Default Company` with ID
 `00000000-0000-0000-0000-000000000001`, assigns every existing user and project
