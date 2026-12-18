@@ -1,4 +1,3 @@
-from functools import wraps
 import logging
 import mimetypes
 import os
@@ -13,15 +12,12 @@ from app_helpers import (
 from file_manager import FileManager, FileManagerError
 from flask import (
     Flask,
-    flash,
     jsonify,
     redirect,
-    render_template,
     request,
     send_file,
     send_from_directory,
     session,
-    url_for,
 )
 from models import Project, Role, User, db, seed_default_roles
 from werkzeug.utils import secure_filename
@@ -33,16 +29,6 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 UPLOAD_BASE_DIR = "/root/files"
-
-
-def login_required(view_func):
-  @wraps(view_func)
-  def wrapped(*args, **kwargs):
-    if not session.get("user"):
-      return redirect(url_for("login"))
-    return view_func(*args, **kwargs)
-
-  return wrapped
 
 
 def create_app() -> Flask:
@@ -77,169 +63,8 @@ def create_app() -> Flask:
   )
 
   @app.get("/")
-  @login_required
-  def index():
-    user = session["user"]
-    file_entries = (
-        file_manager.list_user_files(user["id"])
-        if user.get("role") == "IEP"
-        else []
-    )
-    return render_template("index.html", user=user, file_entries=file_entries)
-
-  @app.post("/upload")
-  @login_required
-  def upload_file():
-    user = session["user"]
-    if user.get("role") != "IEP":
-      flash("Only IEP users are allowed to upload files.", "error")
-      return redirect(url_for("index"))
-
-    try:
-      safe_name = file_manager.save_uploaded_file(
-          user["id"], request.files.get("file")
-      )
-      logger.info(
-          "User '%s' (id=%s) uploaded file '%s'",
-          user["email"],
-          user["id"],
-          safe_name,
-      )
-      flash(f"File '{safe_name}' uploaded successfully.", "success")
-    except FileManagerError as exc:
-      flash(str(exc), "error")
-
-    return redirect(url_for("index"))
-
-  @app.post("/process/<filename>")
-  @login_required
-  def process_file(filename: str):
-    user = session["user"]
-    if user.get("role") != "IEP":
-      flash("Only IEP users are allowed to process files.", "error")
-      return redirect(url_for("index"))
-
-    try:
-      out_name = file_manager.process_user_file(user["id"], filename)
-      logger.info(
-          "User '%s' processed '%s' -> '%s'", user["email"], filename, out_name
-      )
-      flash(f"Processed '{filename}' and generated '{out_name}'.", "success")
-    except (FileManagerError, AIClientError) as exc:
-      logger.error("File processing failed for '%s': %s", filename, exc)
-      flash(f"Processing failed: {exc}", "error")
-
-    return redirect(url_for("index"))
-
-  @app.get("/download/<output_filename>")
-  @login_required
-  def download_file(output_filename: str):
-    user = session["user"]
-    if user.get("role") != "IEP":
-      flash("Access denied.", "error")
-      return redirect(url_for("index"))
-
-    try:
-      processed_dir, safe_out_name = file_manager.resolve_download_file(
-          user["id"], output_filename
-      )
-      return send_from_directory(
-          processed_dir, safe_out_name, as_attachment=True
-      )
-    except FileManagerError as exc:
-      flash(str(exc), "error")
-      return redirect(url_for("index"))
-
-  @app.route("/login", methods=["GET", "POST"])
-  def login():
-    if session.get("user"):
-      return redirect(url_for("index"))
-
-    if request.method == "POST":
-      email = request.form.get("email", "").strip().lower()
-      password = request.form.get("password", "")
-
-      user = User.query.filter_by(email=email).first()
-      if user and user.check_password(password):
-        session["user"] = {
-            "id": user.id,
-            "name": user.name,
-            "last_name": user.last_name,
-            "email": user.email,
-            "role": user.role.name,
-        }
-        logger.info("User '%s' logged in", user.email)
-        return redirect(url_for("index"))
-
-      flash("Invalid email or password.", "error")
-
-    return render_template("login.html")
-
-  @app.route("/register", methods=["GET", "POST"])
-  def register():
-    if session.get("user"):
-      return redirect(url_for("index"))
-
-    roles = Role.query.order_by(Role.name.asc()).all()
-    form_data = {}
-
-    if request.method == "POST":
-      name = request.form.get("name", "").strip()
-      last_name = request.form.get("last_name", "").strip()
-      email = request.form.get("email", "").strip().lower()
-      role_id_raw = request.form.get("role_id", "").strip()
-      password = request.form.get("password", "")
-
-      form_data = {
-          "name": name,
-          "last_name": last_name,
-          "email": email,
-          "role_id": role_id_raw,
-      }
-
-      selected_role = (
-          db.session.get(Role, int(role_id_raw))
-          if role_id_raw.isdigit()
-          else None
-      )
-
-      if not name or not last_name or not email or not password or not selected_role:
-        flash("Please complete all fields and select a valid role.", "error")
-      elif User.query.filter_by(email=email).first():
-        flash("An account with this email already exists.", "error")
-      else:
-        new_user = User(
-            name=name,
-            last_name=last_name,
-            email=email,
-            role_id=selected_role.id,
-        )
-        new_user.set_password(password)
-        db.session.add(new_user)
-        db.session.commit()
-
-        session["user"] = {
-            "id": new_user.id,
-            "name": new_user.name,
-            "last_name": new_user.last_name,
-            "email": new_user.email,
-            "role": selected_role.name,
-        }
-
-        logger.info(
-            "Registered new user '%s' with role '%s'",
-            new_user.email,
-            selected_role.name,
-        )
-        flash("Account created successfully. Please sign in.", "success")
-        return redirect(url_for("login"))
-
-    return render_template("register.html", roles=roles, form_data=form_data)
-
-  @app.get("/logout")
-  def logout():
-    session.pop("user", None)
-    return redirect(url_for("login"))
+  def root():
+    return redirect("/app", code=301)
 
   @app.get("/health")
   def health():
@@ -268,7 +93,7 @@ def create_app() -> Flask:
     return jsonify({"authenticated": True, "user": user}), 200
 
   @app.get("/api/files")
-  @login_required
+  @api_login_required
   def get_files():
     user = session.get("user")
     if not user:
@@ -349,14 +174,14 @@ def create_app() -> Flask:
 
 
   @app.route("/api/logout", methods=["POST"])
-  @login_required
+  @api_login_required
   def api_logout():
     session.pop("user", None)
     return jsonify({"authenticated": False}), 200
 
 
   @app.get("/api/download/<output_filename>")
-  @login_required
+  @api_login_required
   def api_download_file(output_filename: str):
     user = session["user"]
     if user.get("role") != "IEP":
@@ -374,7 +199,7 @@ def create_app() -> Flask:
 
 
   @app.post("/api/process/<filename>")
-  @login_required
+  @api_login_required
   def api_process_file(filename: str):
     user = session["user"]
     if user.get("role") != "IEP":
@@ -392,7 +217,7 @@ def create_app() -> Flask:
 
 
   @app.post("/api/upload")
-  @login_required
+  @api_login_required
   def api_upload_file():
     user = session["user"]
     if user.get("role") != "IEP":
