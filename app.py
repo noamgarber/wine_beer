@@ -1,11 +1,12 @@
 import logging
 import os
 
-from ai_client import AIClient, AIConfig
-from file_manager import FileManager
 from flask import Flask
+from integrations.ai_client import AIClient, AIConfig
 from models import db, seed_default_roles
 from routes import register_routes
+from services.files import FileManager
+from services.projects import ProjectService
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO"),
@@ -45,7 +46,11 @@ def create_app() -> Flask:
       upload_base_dir=app.config["UPLOAD_BASE_DIR"],
       ai_client=ai_client,
   )
-  register_routes(app, file_manager, ai_client)
+  project_service = ProjectService(
+      upload_base_dir=app.config["UPLOAD_BASE_DIR"],
+      ai_client=ai_client,
+  )
+  register_routes(app, file_manager, project_service)
 
   return app
 

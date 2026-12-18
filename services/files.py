@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 import os
-from ai_client import AIClient
+from integrations.ai_client import AIClient
 from werkzeug.utils import secure_filename
 
 
