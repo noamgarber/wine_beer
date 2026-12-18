@@ -252,7 +252,6 @@ def create_app() -> Flask:
     return send_from_directory(react_dist_dir, "index.html")
 
   @app.get("/api/user")
-  @login_required
   def get_current_user():
     user = session.get("user")
     if not user:
