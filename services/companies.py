@@ -1,10 +1,24 @@
 import logging
+import os
+import uuid
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from models import Company, Role, User, db
 
 from . import ServiceError
 
 logger = logging.getLogger(__name__)
+
+MAX_COMPANY_LOGO_BYTES = 5 * 1024 * 1024
+ADDRESS_FIELDS = {
+    "line_1": ("address_line_1", 255),
+    "line_2": ("address_line_2", 255),
+    "city": ("city", 100),
+    "region": ("region", 100),
+    "postal_code": ("postal_code", 32),
+    "country": ("country", 100),
+}
 
 
 def register_company_admin(
@@ -51,6 +65,250 @@ def register_company_admin(
 
 def get_company(company_id: str) -> Company | None:
   return db.session.get(Company, company_id)
+
+
+def _optional_text(value, field_name: str, max_length: int) -> str | None:
+  if value is None:
+    return None
+  if not isinstance(value, str):
+    raise ServiceError(f"{field_name} must be a string or null.")
+  value = value.strip()
+  if len(value) > max_length:
+    raise ServiceError(
+        f"{field_name} must be {max_length} characters or fewer."
+    )
+  return value or None
+
+
+def update_company_settings(company_id: str, updates: dict) -> Company:
+  allowed_fields = {
+      "name",
+      "address",
+      "phone",
+      "contact_email",
+      "registration_id",
+  }
+  unknown_fields = set(updates) - allowed_fields
+  if unknown_fields:
+    raise ServiceError(
+        f"Unsupported company setting: {sorted(unknown_fields)[0]}."
+    )
+  if not updates:
+    raise ServiceError("At least one company setting must be provided.")
+
+  normalized_name = None
+  if "name" in updates:
+    normalized_name = _optional_text(updates["name"], "Company name", 200)
+    if not normalized_name:
+      raise ServiceError("Company name cannot be empty.")
+
+  normalized_address = None
+  if "address" in updates:
+    address = updates["address"]
+    if address is None:
+      address = {field: None for field in ADDRESS_FIELDS}
+    if not isinstance(address, dict):
+      raise ServiceError("Address must be an object or null.")
+    unknown_address_fields = set(address) - set(ADDRESS_FIELDS)
+    if unknown_address_fields:
+      raise ServiceError(
+          "Unsupported address field: "
+          f"{sorted(unknown_address_fields)[0]}."
+      )
+    normalized_address = {}
+    for api_field, (_, max_length) in ADDRESS_FIELDS.items():
+      if api_field in address:
+        normalized_address[api_field] = _optional_text(
+            address[api_field], api_field, max_length
+        )
+
+  normalized_fields = {}
+  for field_name, max_length in (
+      ("phone", 50),
+      ("contact_email", 255),
+      ("registration_id", 100),
+  ):
+    if field_name in updates:
+      value = _optional_text(updates[field_name], field_name, max_length)
+      if field_name == "contact_email" and value:
+        value = value.lower()
+        if "@" not in value or any(char.isspace() for char in value):
+          raise ServiceError("Contact email must be a valid email address.")
+      normalized_fields[field_name] = value
+
+  company = get_company(company_id)
+  if company is None:
+    raise ServiceError("Company not found.", 404)
+
+  if normalized_name is not None:
+    company.name = normalized_name
+
+  if normalized_address is not None:
+    for api_field, value in normalized_address.items():
+      model_field = ADDRESS_FIELDS[api_field][0]
+      setattr(company, model_field, value)
+  for field_name, value in normalized_fields.items():
+    setattr(company, field_name, value)
+
+  try:
+    db.session.commit()
+  except SQLAlchemyError as exc:
+    db.session.rollback()
+    raise ServiceError("Could not save company settings.", 500) from exc
+  return company
+
+
+def _logo_directory(upload_base_dir: str, company_id: str) -> str:
+  return os.path.join(
+      os.path.abspath(upload_base_dir), company_id, "company"
+  )
+
+
+def _path_is_inside(path: str, root: str) -> bool:
+  try:
+    return os.path.commonpath(
+        [os.path.realpath(path), os.path.realpath(root)]
+    ) == os.path.realpath(root)
+  except ValueError:
+    return False
+
+
+def _detect_logo_type(content: bytes) -> tuple[str, str]:
+  if content.startswith(b"\x89PNG\r\n\x1a\n"):
+    return ".png", "image/png"
+  if content.startswith(b"\xff\xd8\xff"):
+    return ".jpg", "image/jpeg"
+  if (
+      len(content) >= 12
+      and content[:4] == b"RIFF"
+      and content[8:12] == b"WEBP"
+  ):
+    return ".webp", "image/webp"
+  raise ServiceError("Logo must be a PNG, JPEG, or WebP image.")
+
+
+def save_company_logo(
+    company_id: str, file_storage, upload_base_dir: str
+) -> None:
+  company = get_company(company_id)
+  if company is None:
+    raise ServiceError("Company not found.", 404)
+  if file_storage is None or not file_storage.filename:
+    raise ServiceError("Please choose a logo to upload.")
+
+  try:
+    content = file_storage.stream.read(MAX_COMPANY_LOGO_BYTES + 1)
+  except OSError as exc:
+    raise ServiceError("Could not read the uploaded logo.") from exc
+  if not content:
+    raise ServiceError("The uploaded logo is empty.")
+  if len(content) > MAX_COMPANY_LOGO_BYTES:
+    raise ServiceError("Logo must be 5 MB or smaller.")
+  extension, _ = _detect_logo_type(content)
+
+  directory = _logo_directory(upload_base_dir, company_id)
+  logo_path = os.path.join(
+      directory, f"logo-{uuid.uuid4().hex}{extension}"
+  )
+  try:
+    os.makedirs(directory, exist_ok=True)
+    with open(logo_path, "xb") as logo_file:
+      logo_file.write(content)
+  except OSError as exc:
+    try:
+      os.remove(logo_path)
+    except FileNotFoundError:
+      pass
+    except OSError:
+      logger.exception(
+          "Could not clean up incomplete company logo %s", logo_path
+      )
+    raise ServiceError("Could not store the company logo.") from exc
+
+  previous_logo_path = company.logo_path
+  company.logo_path = logo_path
+  db.session.add(company)
+  try:
+    db.session.commit()
+  except SQLAlchemyError as exc:
+    db.session.rollback()
+    try:
+      os.remove(logo_path)
+    except FileNotFoundError:
+      pass
+    except OSError:
+      logger.exception(
+          "Could not clean up uncommitted company logo %s", logo_path
+      )
+    raise ServiceError("Could not save the company logo.") from exc
+
+  if (
+      previous_logo_path
+      and previous_logo_path != logo_path
+      and _path_is_inside(
+          previous_logo_path, _logo_directory(upload_base_dir, company_id)
+      )
+  ):
+    try:
+      os.remove(previous_logo_path)
+    except FileNotFoundError:
+      pass
+    except OSError:
+      logger.exception(
+          "Could not remove previous company logo %s", previous_logo_path
+      )
+
+
+def get_company_logo(
+    company_id: str, upload_base_dir: str
+) -> tuple[str, str]:
+  company = get_company(company_id)
+  logo_path = company.logo_path if company else None
+  if (
+      not logo_path
+      or not _path_is_inside(
+          logo_path, _logo_directory(upload_base_dir, company_id)
+      )
+      or not os.path.isfile(logo_path)
+  ):
+    raise ServiceError("Company logo not found.", 404)
+
+  try:
+    with open(logo_path, "rb") as logo_file:
+      content_type = _detect_logo_type(
+          logo_file.read(MAX_COMPANY_LOGO_BYTES + 1)
+      )[1]
+  except ServiceError as exc:
+    raise ServiceError("Stored company logo is invalid.", 500) from exc
+  except OSError as exc:
+    raise ServiceError("Could not read the company logo.", 500) from exc
+  return logo_path, content_type
+
+
+def delete_company_logo(company_id: str, upload_base_dir: str) -> None:
+  company = get_company(company_id)
+  if company is None:
+    raise ServiceError("Company not found.", 404)
+  if not company.logo_path:
+    raise ServiceError("Company logo not found.", 404)
+
+  logo_path = company.logo_path
+  company.logo_path = None
+  try:
+    db.session.commit()
+  except SQLAlchemyError as exc:
+    db.session.rollback()
+    raise ServiceError("Could not remove the company logo.", 500) from exc
+
+  if _path_is_inside(
+      logo_path, _logo_directory(upload_base_dir, company_id)
+  ):
+    try:
+      os.remove(logo_path)
+    except FileNotFoundError:
+      pass
+    except OSError:
+      logger.exception("Could not remove company logo %s", logo_path)
 
 
 def list_company_users(company_id: str) -> list[User]:

@@ -2,21 +2,30 @@ import logging
 
 from flask import (
     Blueprint,
+    current_app,
     jsonify,
     request,
+    send_file,
     send_from_directory,
     session,
 )
+from werkzeug.exceptions import RequestEntityTooLarge
+
 from integrations.ai_client import AIClientError
 from services.files import FileManager, FileManagerError
 from services import ServiceError
 from services.auth import authenticate_user, get_user, list_roles
 from services.companies import (
+    MAX_COMPANY_LOGO_BYTES,
     create_company_user,
+    delete_company_logo,
     delete_company_user,
+    get_company_logo,
     get_company as get_company_by_id,
     list_company_users,
     register_company_admin,
+    save_company_logo,
+    update_company_settings,
     update_company_user,
 )
 from services.projects import ProjectService
@@ -91,6 +100,74 @@ def create_api_blueprint(
     if company is None:
       return jsonify({"error": "Company not found."}), 404
     return jsonify({"company": company_to_dict(company)}), 200
+
+  @api_blueprint.patch("/company")
+  @api_login_required
+  @company_admin_required
+  def edit_current_company():
+    data = _json_object()
+    if data is None:
+      return jsonify({"error": "A JSON object is required."}), 400
+    try:
+      company = update_company_settings(
+          session["user"]["company"]["id"], data
+      )
+    except ServiceError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
+    return jsonify({"company": company_to_dict(company)}), 200
+
+  @api_blueprint.post("/company/logo")
+  @api_login_required
+  @company_admin_required
+  def upload_company_logo():
+    request.max_content_length = MAX_COMPANY_LOGO_BYTES + 64 * 1024
+    try:
+      logo = request.files.get("logo")
+    except RequestEntityTooLarge:
+      return jsonify({"error": "Logo must be 5 MB or smaller."}), 413
+    try:
+      save_company_logo(
+          session["user"]["company"]["id"],
+          logo,
+          current_app.config["UPLOAD_BASE_DIR"],
+      )
+    except ServiceError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
+    return jsonify({"logo_url": "/api/company/logo"}), 200
+
+  @api_blueprint.get("/company/logo")
+  @api_login_required
+  def get_current_company_logo():
+    try:
+      logo_path, content_type = get_company_logo(
+          session["user"]["company"]["id"],
+          current_app.config["UPLOAD_BASE_DIR"],
+      )
+    except ServiceError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
+    response = send_file(
+        logo_path,
+        mimetype=content_type,
+        as_attachment=False,
+        conditional=True,
+        max_age=0,
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+  @api_blueprint.delete("/company/logo")
+  @api_login_required
+  @company_admin_required
+  def remove_company_logo():
+    try:
+      delete_company_logo(
+          session["user"]["company"]["id"],
+          current_app.config["UPLOAD_BASE_DIR"],
+      )
+    except ServiceError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
+    return jsonify({"deleted": True}), 200
 
   @api_blueprint.get("/company/users")
   @api_login_required

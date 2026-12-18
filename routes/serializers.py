@@ -6,7 +6,26 @@ from models import Company, Project, ProjectFile, User
 
 
 def company_to_dict(company: Company) -> dict:
-  return {"id": company.id, "name": company.name}
+  return {
+      "id": company.id,
+      "name": company.name,
+      "address": {
+          "line_1": company.address_line_1,
+          "line_2": company.address_line_2,
+          "city": company.city,
+          "region": company.region,
+          "postal_code": company.postal_code,
+          "country": company.country,
+      },
+      "phone": company.phone,
+      "contact_email": company.contact_email,
+      "registration_id": company.registration_id,
+      "logo_url": (
+          "/api/company/logo"
+          if company.logo_path
+          else None
+      ),
+  }
 
 
 def user_to_dict(user: User) -> dict:
