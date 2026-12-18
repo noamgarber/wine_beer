@@ -24,8 +24,15 @@ class User(db.Model):
   email = db.Column(db.String(255), unique=True, nullable=False, index=True)
   password_hash = db.Column(db.String(255), nullable=False)
   role_id = db.Column(db.Integer, db.ForeignKey("roles.id"), nullable=False)
+  company_id = db.Column(
+      db.String(36),
+      db.ForeignKey("companies.id"),
+      nullable=False,
+      index=True,
+  )
 
   role = db.relationship("Role", back_populates="users")
+  company = db.relationship("Company", back_populates="users")
 
   def set_password(self, password: str) -> None:
     self.password_hash = generate_password_hash(password)
@@ -38,7 +45,7 @@ class User(db.Model):
 
 
 def seed_default_roles() -> None:
-  default_roles = ("IEP", "Remediator")
+  default_roles = ("Admin", "IEP", "Remediator")
   for role_name in default_roles:
     if not Role.query.filter_by(name=role_name).first():
       db.session.add(Role(name=role_name))

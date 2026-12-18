@@ -1,13 +1,12 @@
 import json
 import logging
-import os
 import re
 
-from integrations.ai_client import AIClient, AIClientError
-from models import Project, db
-from werkzeug.utils import secure_filename
+from integrations.ai_client import AIClientError
+from models import Project, ProjectFile, db
 
 from . import ServiceError
+from .files import FileManager, FileManagerError
 
 logger = logging.getLogger(__name__)
 
@@ -58,101 +57,82 @@ def _customer_from_report(value) -> tuple[str | None, str | None]:
   return name, address
 
 
-def _path_is_inside(path: str, root: str) -> bool:
-  try:
-    real_path = os.path.realpath(path)
-    real_root = os.path.realpath(root)
-    return os.path.commonpath([real_path, real_root]) == real_root
-  except ValueError:
-    return False
-
-
-def _apply_processed_report(
-    project: Project, source_path: str, ai_client: AIClient
-) -> None:
-  try:
-    raw = ai_client.process_file_path(source_path)
-  except AIClientError as exc:
-    logger.error("Project %s report processing failed: %s", project.id, exc)
-    return
-
+def _apply_processed_report(project: Project, file: ProjectFile, raw: str) -> None:
   processed = _coerce_processed_report(raw)
   customer_name, customer_address = _customer_from_report(processed)
-  project.processed_report_json = json.dumps(processed)
+  file.processed_report_json = json.dumps(processed)
   if customer_name:
     project.customer_name = customer_name
   if customer_address:
     project.customer_address = customer_address
-  db.session.commit()
 
 
 class ProjectService:
-  def __init__(self, upload_base_dir: str, ai_client: AIClient) -> None:
-    self.upload_base_dir = upload_base_dir
-    self.ai_client = ai_client
+  def __init__(self, file_manager: FileManager) -> None:
+    self.file_manager = file_manager
 
-  def list_projects(self, user_id: int) -> list[Project]:
+  def list_projects(self, company_id: str) -> list[Project]:
     return (
-        Project.query.filter_by(user_id=user_id)
+        Project.query.filter_by(company_id=company_id)
         .order_by(Project.created_at.desc(), Project.id.desc())
         .all()
     )
 
-  def create_project(self, user_id: int, name: str, report) -> Project:
+  def create_project(
+      self, company_id: str, name: str, report=None
+  ) -> Project:
     name = name.strip()
-    if not name or report is None or not report.filename:
-      raise ServiceError("A project name and report file are required.")
+    if not name:
+      raise ServiceError("A project name is required.")
     if len(name) > 200:
       raise ServiceError("Project name must be 200 characters or fewer.")
 
-    safe_name = secure_filename(report.filename)
-    if not safe_name:
-      raise ServiceError("Invalid file name.")
-
     project = Project(
-        user_id=user_id,
+        company_id=company_id,
         name=name,
-        report_file_name=safe_name,
-        report_path="",
     )
     db.session.add(project)
-    try:
-      db.session.flush()
-      dest_dir = os.path.join(
-          self.upload_base_dir,
-          str(user_id),
-          "projects",
-          str(project.id),
-      )
-      os.makedirs(dest_dir, exist_ok=True)
-      dest_path = os.path.join(dest_dir, safe_name)
-      report.save(dest_path)
-      project.report_path = dest_path
-      db.session.commit()
-    except OSError as exc:
-      db.session.rollback()
-      logger.error("Failed to store project report: %s", exc)
-      raise ServiceError("Could not store the report file.") from exc
+    db.session.flush()
 
-    _apply_processed_report(project, project.report_path, self.ai_client)
+    if report is None:
+      db.session.commit()
+      return project
+
+    try:
+      project_file = self.file_manager.save_uploaded_file(
+          company_id, project.id, report
+      )
+    except FileManagerError:
+      db.session.rollback()
+      raise
+
+    try:
+      self.process_file(company_id, project.id, project_file.id)
+    except AIClientError as exc:
+      logger.error(
+          "Project %s initial file processing failed: %s", project.id, exc
+      )
+    except FileManagerError as exc:
+      logger.error(
+          "Project %s initial file processing failed: %s", project.id, exc
+      )
     return project
 
-  def get_owned_project(self, user_id: int, project_id: str) -> Project | None:
+  def process_file(
+      self, company_id: str, project_id: int, file_id: int
+  ) -> ProjectFile:
+    project_file, raw = self.file_manager.process_project_file(
+        company_id, project_id, file_id
+    )
+    _apply_processed_report(project_file.project, project_file, raw)
+    db.session.commit()
+    return project_file
+
+  def get_owned_project(
+      self, company_id: str, project_id: int | str
+  ) -> Project | None:
     if not str(project_id).isdigit():
       return None
     return Project.query.filter_by(
-        id=int(project_id), user_id=user_id
+        id=int(project_id), company_id=company_id
     ).first()
-
-  def get_project_report(
-      self, user_id: int, project_id: str
-  ) -> Project | None:
-    project = self.get_owned_project(user_id, project_id)
-    if (
-        project is None
-        or not project.report_path
-        or not _path_is_inside(project.report_path, self.upload_base_dir)
-        or not os.path.isfile(project.report_path)
-    ):
-      return None
-    return project

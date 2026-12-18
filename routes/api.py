@@ -1,24 +1,66 @@
 import logging
-import mimetypes
-import os
 
 from flask import (
     Blueprint,
     jsonify,
     request,
-    send_file,
     send_from_directory,
     session,
 )
 from integrations.ai_client import AIClientError
 from services.files import FileManager, FileManagerError
 from services import ServiceError
-from services.auth import authenticate_user, list_roles, register_user
+from services.auth import authenticate_user, get_user, list_roles
+from services.companies import (
+    create_company_user,
+    delete_company_user,
+    get_company as get_company_by_id,
+    list_company_users,
+    register_company_admin,
+    update_company_user,
+)
 from services.projects import ProjectService
-from .decorators import api_login_required
-from .serializers import project_to_dict
+from .decorators import api_login_required, company_admin_required
+from .serializers import (
+    company_to_dict,
+    project_file_to_dict,
+    project_to_dict,
+    user_to_dict,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def _json_object() -> dict | None:
+  data = request.get_json(silent=True)
+  return data if isinstance(data, dict) else None
+
+
+def _string_value(
+    data: dict,
+    key: str,
+    *,
+    default: str = "",
+    strip: bool = True,
+    lowercase: bool = False,
+) -> str:
+  value = data.get(key, default)
+  if not isinstance(value, str):
+    raise ServiceError(f"{key} must be a string.")
+  if strip:
+    value = value.strip()
+  if lowercase:
+    value = value.lower()
+  return value
+
+
+def _role_id_value(data: dict) -> int | None:
+  value = data.get("role_id")
+  if isinstance(value, int) and not isinstance(value, bool):
+    return value
+  if isinstance(value, str) and value.isdigit():
+    return int(value)
+  return None
 
 
 def create_api_blueprint(
@@ -29,38 +71,129 @@ def create_api_blueprint(
 
   @api_blueprint.get("/user")
   def get_current_user():
-    user = session.get("user")
-    if not user:
+    session_user = session.get("user")
+    if not session_user:
       return jsonify({"authenticated": False, "user": None}), 401
 
-    return jsonify({"authenticated": True, "user": user}), 200
+    user = get_user(session_user["id"])
+    if user is None:
+      session.pop("user", None)
+      return jsonify({"authenticated": False, "user": None}), 401
 
-  @api_blueprint.get("/files")
+    session["user"] = user_to_dict(user)
+    return jsonify({"authenticated": True, "user": session["user"]}), 200
+
+  @api_blueprint.get("/company")
   @api_login_required
-  def get_files():
-    user = session.get("user")
-    if not user:
-      return jsonify({"authenticated": False}), 401
-    return jsonify(file_manager.list_user_files(user["id"])), 200
+  def get_current_company():
+    user = session["user"]
+    company = get_company_by_id(user["company"]["id"])
+    if company is None:
+      return jsonify({"error": "Company not found."}), 404
+    return jsonify({"company": company_to_dict(company)}), 200
+
+  @api_blueprint.get("/company/users")
+  @api_login_required
+  @company_admin_required
+  def get_company_users():
+    company_id = session["user"]["company"]["id"]
+    users = list_company_users(company_id)
+    return jsonify({"users": [user_to_dict(user) for user in users]}), 200
+
+  @api_blueprint.post("/company/users")
+  @api_login_required
+  @company_admin_required
+  def add_company_user():
+    data = _json_object()
+    if data is None:
+      return jsonify({"error": "A JSON object is required."}), 400
+
+    try:
+      user = create_company_user(
+          company_id=session["user"]["company"]["id"],
+          name=_string_value(data, "name"),
+          last_name=_string_value(data, "last_name"),
+          email=_string_value(data, "email", lowercase=True),
+          password=_string_value(data, "password", strip=False),
+          role_id=_role_id_value(data),
+      )
+    except ServiceError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
+    return jsonify({"user": user_to_dict(user)}), 201
+
+  @api_blueprint.patch("/company/users/<int:user_id>")
+  @api_login_required
+  @company_admin_required
+  def edit_company_user(user_id: int):
+    data = _json_object()
+    if data is None:
+      return jsonify({"error": "A JSON object is required."}), 400
+
+    try:
+      name = (
+          _string_value(data, "name") if "name" in data else None
+      )
+      last_name = (
+          _string_value(data, "last_name")
+          if "last_name" in data
+          else None
+      )
+      email = (
+          _string_value(data, "email", lowercase=True)
+          if "email" in data
+          else None
+      )
+      password = (
+          _string_value(data, "password", strip=False)
+          if "password" in data
+          else None
+      )
+      user = update_company_user(
+          company_id=session["user"]["company"]["id"],
+          user_id=user_id,
+          name=name,
+          last_name=last_name,
+          email=email,
+          password=password,
+          role_id=_role_id_value(data),
+          update_role="role_id" in data,
+      )
+    except ServiceError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
+    return jsonify({"user": user_to_dict(user)}), 200
+
+  @api_blueprint.delete("/company/users/<int:user_id>")
+  @api_login_required
+  @company_admin_required
+  def remove_company_user(user_id: int):
+    try:
+      delete_company_user(
+          company_id=session["user"]["company"]["id"],
+          user_id=user_id,
+          acting_user_id=session["user"]["id"],
+      )
+    except ServiceError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
+    return jsonify({"deleted": True}), 200
 
   @api_blueprint.post("/login")
   def api_login():
     if session.get("user"):
       return jsonify({"authenticated": True}), 200
 
-    data = request.get_json(silent=True) or {}
-    email = data.get("email", "").strip().lower()
-    password = data.get("password", "")
+    data = _json_object()
+    if data is None:
+      return jsonify({"error": "A JSON object is required."}), 400
+
+    try:
+      email = _string_value(data, "email", lowercase=True)
+      password = _string_value(data, "password", strip=False)
+    except ServiceError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
 
     user = authenticate_user(email, password)
     if user:
-      session["user"] = {
-          "id": user.id,
-          "name": user.name,
-          "last_name": user.last_name,
-          "email": user.email,
-          "role": user.role.name,
-      }
+      session["user"] = user_to_dict(user)
       return jsonify({"authenticated": True}), 200
     return jsonify({"error": "Invalid email or password."}), 401
 
@@ -74,25 +207,25 @@ def create_api_blueprint(
     if session.get("user"):
       return jsonify({"error": "You are already logged in."}), 400
 
-    data = request.get_json(silent=True) or {}
-    name = data.get("name", "").strip()
-    last_name = data.get("last_name", "").strip()
-    email = data.get("email", "").strip().lower()
-    role_id_raw = data.get("role_id")
-    password = data.get("password", "")
-
-    if isinstance(role_id_raw, int) and not isinstance(role_id_raw, bool):
-      role_id = role_id_raw
-    elif isinstance(role_id_raw, str) and role_id_raw.isdigit():
-      role_id = int(role_id_raw)
-    else:
-      role_id = None
+    data = _json_object()
+    if data is None:
+      return jsonify({"error": "A JSON object is required."}), 400
 
     try:
-      register_user(name, last_name, email, password, role_id)
+      name = _string_value(data, "name")
+      last_name = _string_value(data, "last_name")
+      email = _string_value(data, "email", lowercase=True)
+      password = _string_value(data, "password", strip=False)
+      company_name = _string_value(data, "company_name")
+      company = register_company_admin(
+          company_name, name, last_name, email, password
+      )
     except ServiceError as exc:
       return jsonify({"error": str(exc)}), exc.status_code
-    return jsonify({"authenticated": True}), 200
+    return jsonify({
+        "registered": True,
+        "company": company_to_dict(company),
+    }), 201
 
   @api_blueprint.post("/logout")
   @api_login_required
@@ -100,68 +233,11 @@ def create_api_blueprint(
     session.pop("user", None)
     return jsonify({"authenticated": False}), 200
 
-  @api_blueprint.get("/download/<output_filename>")
-  @api_login_required
-  def api_download_file(output_filename: str):
-    user = session["user"]
-    if user.get("role") != "IEP":
-      return jsonify({"error": "Access denied."}), 403
-
-    try:
-      processed_dir, safe_out_name = file_manager.resolve_download_file(
-          user["id"], output_filename
-      )
-      return send_from_directory(
-          processed_dir, safe_out_name, as_attachment=True
-      )
-    except FileManagerError as exc:
-      return jsonify({"error": str(exc)}), 400
-
-  @api_blueprint.post("/process/<filename>")
-  @api_login_required
-  def api_process_file(filename: str):
-    user = session["user"]
-    if user.get("role") != "IEP":
-      return jsonify({"error": "Only IEP users are allowed to process files."}), 403
-
-    try:
-      out_name = file_manager.process_user_file(user["id"], filename)
-      logger.info(
-          "User '%s' processed '%s' -> '%s'", user["email"], filename, out_name
-      )
-      return jsonify({
-          "message": f"Processed '{filename}' and generated '{out_name}'."
-      }), 200
-    except (FileManagerError, AIClientError) as exc:
-      logger.error("File processing failed for '%s': %s", filename, exc)
-      return jsonify({"error": f"Processing failed: {exc}"}), 400
-
-  @api_blueprint.post("/upload")
-  @api_login_required
-  def api_upload_file():
-    user = session["user"]
-    if user.get("role") != "IEP":
-      return jsonify({"error": "Only IEP users are allowed to upload files."}), 403
-
-    try:
-      safe_name = file_manager.save_uploaded_file(
-          user["id"], request.files.get("file")
-      )
-      logger.info(
-          "User '%s' (id=%s) uploaded file '%s'",
-          user["email"],
-          user["id"],
-          safe_name,
-      )
-      return jsonify({"message": f"File '{safe_name}' uploaded successfully."}), 200
-    except FileManagerError as exc:
-      return jsonify({"error": str(exc)}), 400
-
   @api_blueprint.get("/projects")
   @api_login_required
   def list_projects():
     user = session["user"]
-    projects = project_service.list_projects(user["id"])
+    projects = project_service.list_projects(user["company"]["id"])
     return jsonify({
         "projects": [project_to_dict(project) for project in projects]
     }), 200
@@ -170,12 +246,25 @@ def create_api_blueprint(
   @api_login_required
   def create_project():
     user = session["user"]
-    name = (request.form.get("name") or "").strip()
+    if request.is_json:
+      data = _json_object()
+      if data is None:
+        return jsonify({"error": "A JSON object is required."}), 400
+      try:
+        name = _string_value(data, "name")
+      except ServiceError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
+    else:
+      name = (request.form.get("name") or "").strip()
     report = request.files.get("report")
     try:
-      project = project_service.create_project(user["id"], name, report)
+      project = project_service.create_project(
+          user["company"]["id"], name, report
+      )
     except ServiceError as exc:
       return jsonify({"error": str(exc)}), exc.status_code
+    except FileManagerError as exc:
+      return jsonify({"error": str(exc)}), 400
     logger.info(
         "User '%s' created project %s '%s'",
         user["email"],
@@ -183,46 +272,107 @@ def create_api_blueprint(
         project.name,
     )
     return jsonify({
-        "project": project_to_dict(project, include_processed=True)
+        "project": project_to_dict(project),
+        "files": [
+            project_file_to_dict(file)
+            for file in file_manager.list_project_files(
+                user["company"]["id"], project.id
+            )
+        ],
     }), 201
 
-  @api_blueprint.get("/projects/<project_id>")
+  @api_blueprint.get("/projects/<int:project_id>")
   @api_login_required
-  def get_project(project_id: str):
+  def get_project(project_id: int):
     project = project_service.get_owned_project(
-        session["user"]["id"], project_id
+        session["user"]["company"]["id"], project_id
     )
     if project is None:
       return jsonify({"error": "Project not found."}), 404
     return jsonify({
-        "project": project_to_dict(project, include_processed=True)
+        "project": project_to_dict(project),
     }), 200
 
-  @api_blueprint.get("/projects/<project_id>/report")
+  @api_blueprint.get("/projects/<int:project_id>/files")
   @api_login_required
-  def get_project_report(project_id: str):
-    project = project_service.get_project_report(
-        session["user"]["id"], project_id
-    )
+  def list_project_files(project_id: int):
+    company_id = session["user"]["company"]["id"]
+    project = project_service.get_owned_project(company_id, project_id)
     if project is None:
-      return jsonify({"error": "Report not found."}), 404
+      return jsonify({"error": "Project not found."}), 404
+    files = file_manager.list_project_files(company_id, project_id)
+    return jsonify({
+        "files": [project_file_to_dict(file) for file in files]
+    }), 200
 
-    mime_type = mimetypes.guess_type(project.report_file_name or "")[0]
-    if not mime_type:
-      mime_type = "application/octet-stream"
-    download_name = project.report_file_name or os.path.basename(
-        project.report_path
+  @api_blueprint.post("/projects/<int:project_id>/files")
+  @api_login_required
+  def upload_project_file(project_id: int):
+    company_id = session["user"]["company"]["id"]
+    project = project_service.get_owned_project(company_id, project_id)
+    if project is None:
+      return jsonify({"error": "Project not found."}), 404
+    try:
+      project_file = file_manager.save_uploaded_file(
+          company_id, project_id, request.files.get("file")
+      )
+    except FileManagerError as exc:
+      return jsonify({"error": str(exc)}), 400
+    return jsonify({"file": project_file_to_dict(project_file)}), 201
+
+  @api_blueprint.post(
+      "/projects/<int:project_id>/files/<int:file_id>/process"
+  )
+  @api_login_required
+  def process_project_file(project_id: int, file_id: int):
+    company_id = session["user"]["company"]["id"]
+    if project_service.get_owned_project(company_id, project_id) is None:
+      return jsonify({"error": "Project not found."}), 404
+    try:
+      project_file = project_service.process_file(
+          company_id, project_id, file_id
+      )
+    except FileManagerError as exc:
+      return jsonify({"error": str(exc)}), 404
+    except AIClientError as exc:
+      logger.error("Project file processing failed for %s: %s", file_id, exc)
+      return jsonify({"error": f"Processing failed: {exc}"}), 400
+    return jsonify({"file": project_file_to_dict(project_file)}), 200
+
+  @api_blueprint.get(
+      "/projects/<int:project_id>/files/<int:file_id>/source"
+  )
+  @api_login_required
+  def get_project_source_file(project_id: int, file_id: int):
+    company_id = session["user"]["company"]["id"]
+    if project_service.get_owned_project(company_id, project_id) is None:
+      return jsonify({"error": "Project not found."}), 404
+    try:
+      source_dir, source_name = file_manager.resolve_source_file(
+          company_id, project_id, file_id
+      )
+    except FileManagerError as exc:
+      return jsonify({"error": str(exc)}), 404
+    return send_from_directory(
+        source_dir, source_name, as_attachment=False
     )
-    response = send_file(
-        project.report_path,
-        mimetype=mime_type,
-        as_attachment=False,
-        download_name=download_name,
-        conditional=True,
+
+  @api_blueprint.get(
+      "/projects/<int:project_id>/files/<int:file_id>/download"
+  )
+  @api_login_required
+  def download_project_file(project_id: int, file_id: int):
+    company_id = session["user"]["company"]["id"]
+    if project_service.get_owned_project(company_id, project_id) is None:
+      return jsonify({"error": "Project not found."}), 404
+    try:
+      processed_dir, processed_name = file_manager.resolve_download_file(
+          company_id, project_id, file_id
+      )
+    except FileManagerError as exc:
+      return jsonify({"error": str(exc)}), 404
+    return send_from_directory(
+        processed_dir, processed_name, as_attachment=True
     )
-    response.headers["Content-Disposition"] = (
-        f'inline; filename="{download_name}"'
-    )
-    return response
 
   return api_blueprint

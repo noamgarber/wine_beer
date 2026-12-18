@@ -1,7 +1,23 @@
 from datetime import datetime, timezone
 import json
+import os
 
-from models import Project
+from models import Company, Project, ProjectFile, User
+
+
+def company_to_dict(company: Company) -> dict:
+  return {"id": company.id, "name": company.name}
+
+
+def user_to_dict(user: User) -> dict:
+  return {
+      "id": user.id,
+      "name": user.name,
+      "last_name": user.last_name,
+      "email": user.email,
+      "role": user.role.name,
+      "company": company_to_dict(user.company),
+  }
 
 
 def iso_utc(value: datetime) -> str:
@@ -10,22 +26,47 @@ def iso_utc(value: datetime) -> str:
   return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def project_to_dict(project: Project, include_processed: bool = False) -> dict:
-  payload = {
+def project_to_dict(project: Project) -> dict:
+  return {
       "id": project.id,
+      "company_id": project.company_id,
       "name": project.name,
       "created_at": iso_utc(project.created_at),
       "customer_name": project.customer_name,
       "customer_address": project.customer_address,
-      "report_file_name": project.report_file_name,
-      "report_url": f"/api/projects/{project.id}/report",
   }
-  if include_processed:
-    processed = None
-    if project.processed_report_json:
-      try:
-        processed = json.loads(project.processed_report_json)
-      except json.JSONDecodeError:
-        processed = {"text": project.processed_report_json}
-    payload["processed_report"] = processed
-  return payload
+
+
+def project_file_to_dict(project_file: ProjectFile) -> dict:
+  output_name = None
+  if (
+      project_file.processed_file_path
+      and os.path.isfile(project_file.processed_file_path)
+  ):
+    output_name = os.path.basename(project_file.processed_file_path)
+
+  processed_report = None
+  if project_file.processed_report_json:
+    try:
+      processed_report = json.loads(project_file.processed_report_json)
+    except json.JSONDecodeError:
+      processed_report = {"text": project_file.processed_report_json}
+
+  return {
+      "id": project_file.id,
+      "project_id": project_file.project_id,
+      "name": project_file.file_name,
+      "created_at": iso_utc(project_file.created_at),
+      "output_name": output_name,
+      "source_url": (
+          f"/api/projects/{project_file.project_id}/files/"
+          f"{project_file.id}/source"
+      ),
+      "download_url": (
+          f"/api/projects/{project_file.project_id}/files/"
+          f"{project_file.id}/download"
+          if output_name
+          else None
+      ),
+      "processed_report": processed_report,
+  }

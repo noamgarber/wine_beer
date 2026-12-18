@@ -1,17 +1,12 @@
-from dataclasses import dataclass
 import os
+
 from integrations.ai_client import AIClient
+from models import Project, ProjectFile, db
 from werkzeug.utils import secure_filename
 
 
 class FileManagerError(Exception):
-  """Raised when file validation, processing, or download lookup fails."""
-
-
-@dataclass
-class FileEntry:
-  name: str
-  output_name: str | None
+  """Raised when file validation, processing, or lookup fails."""
 
 
 class FileManager:
@@ -20,11 +15,25 @@ class FileManager:
     self.upload_base_dir = upload_base_dir
     self.ai_client = ai_client
 
-  def user_upload_dir(self, user_id: int) -> str:
-    return os.path.join(self.upload_base_dir, str(user_id))
+  def project_dir(self, company_id: str, project_id: int) -> str:
+    return os.path.join(
+        self.upload_base_dir,
+        company_id,
+        "projects",
+        str(project_id),
+    )
 
-  def user_processed_dir(self, user_id: int) -> str:
-    return os.path.join(self.upload_base_dir, str(user_id), "processed")
+  def project_processed_dir(self, company_id: str, project_id: int) -> str:
+    return os.path.join(self.project_dir(company_id, project_id), "processed")
+
+  @staticmethod
+  def _path_is_inside(path: str, root: str) -> bool:
+    try:
+      return os.path.commonpath(
+          [os.path.realpath(path), os.path.realpath(root)]
+      ) == os.path.realpath(root)
+    except ValueError:
+      return False
 
   @staticmethod
   def output_filename_for(source_filename: str) -> str:
@@ -38,32 +47,49 @@ class FileManager:
       raise FileManagerError("Invalid file name.")
     return safe_name
 
-  def list_user_files(self, user_id: int) -> list[FileEntry]:
-    upload_dir = self.user_upload_dir(user_id)
-    processed_dir = self.user_processed_dir(user_id)
+  @staticmethod
+  def _company_project(company_id: str, project_id: int) -> Project | None:
+    return Project.query.filter_by(
+        id=project_id, company_id=company_id
+    ).first()
 
-    if not os.path.isdir(upload_dir):
-      return []
-
-    names = sorted(
-        f
-        for f in os.listdir(upload_dir)
-        if os.path.isfile(os.path.join(upload_dir, f))
+  def _company_project_file(
+      self, company_id: str, project_id: int, file_id: int
+  ) -> ProjectFile | None:
+    return (
+        ProjectFile.query.join(Project)
+        .filter(
+            ProjectFile.id == file_id,
+            Project.id == project_id,
+            Project.company_id == company_id,
+        )
+        .first()
     )
 
-    entries: list[FileEntry] = []
-    for fname in names:
-      out_name = self.output_filename_for(fname)
-      out_path = os.path.join(processed_dir, out_name)
-      entries.append(
-          FileEntry(
-              name=fname,
-              output_name=out_name if os.path.isfile(out_path) else None,
-          )
-      )
-    return entries
+  def list_project_files(
+      self, company_id: str, project_id: int
+  ) -> list[ProjectFile]:
+    if self._company_project(company_id, project_id) is None:
+      raise FileManagerError("Project not found.")
+    records = (
+        ProjectFile.query.filter_by(project_id=project_id)
+        .order_by(ProjectFile.created_at.asc(), ProjectFile.id.asc())
+        .all()
+    )
+    return [
+        record
+        for record in records
+        if self._path_is_inside(
+            record.file_path, self.project_dir(company_id, project_id)
+        )
+        and os.path.isfile(record.file_path)
+    ]
 
-  def save_uploaded_file(self, user_id: int, file_storage) -> str:
+  def save_uploaded_file(
+      self, company_id: str, project_id: int, file_storage
+  ) -> ProjectFile:
+    if self._company_project(company_id, project_id) is None:
+      raise FileManagerError("Project not found.")
     if not file_storage or not file_storage.filename:
       raise FileManagerError("Please choose a file to upload.")
 
@@ -71,42 +97,90 @@ class FileManager:
     if not safe_name:
       raise FileManagerError("Invalid file name.")
 
-    user_dir = self.user_upload_dir(user_id)
-    os.makedirs(user_dir, exist_ok=True)
+    existing = ProjectFile.query.filter_by(
+        project_id=project_id, file_name=safe_name
+    ).first()
+    if existing:
+      raise FileManagerError(
+          "A file with this name already exists in the project."
+      )
 
-    destination = os.path.join(user_dir, safe_name)
-    file_storage.save(destination)
-    return safe_name
+    project_dir = self.project_dir(company_id, project_id)
+    destination = os.path.join(project_dir, safe_name)
+    try:
+      os.makedirs(project_dir, exist_ok=True)
+      file_storage.save(destination)
+    except OSError as exc:
+      db.session.rollback()
+      raise FileManagerError("Could not store the uploaded file.") from exc
 
-  def process_user_file(self, user_id: int, filename: str) -> str:
-    safe_name = self.sanitize_filename(filename)
-    source_path = os.path.join(self.user_upload_dir(user_id), safe_name)
+    record = ProjectFile(
+        project_id=project_id,
+        file_name=safe_name,
+        file_path=destination,
+    )
+    db.session.add(record)
+    db.session.commit()
+    return record
 
-    if not os.path.isfile(source_path):
-      raise FileManagerError("Uploaded file not found.")
+  def process_project_file(
+      self, company_id: str, project_id: int, file_id: int
+  ) -> tuple[ProjectFile, str]:
+    if self._company_project(company_id, project_id) is None:
+      raise FileManagerError("Project not found.")
+    record = self._company_project_file(company_id, project_id, file_id)
+    if (
+        record is None
+        or not self._path_is_inside(
+            record.file_path, self.project_dir(company_id, project_id)
+        )
+        or not os.path.isfile(record.file_path)
+    ):
+      raise FileManagerError("File not found in this project.")
 
-    generated_content = self.ai_client.process_file_path(source_path)
+    generated_content = self.ai_client.process_file_path(record.file_path)
 
-    processed_dir = self.user_processed_dir(user_id)
-    os.makedirs(processed_dir, exist_ok=True)
+    processed_dir = self.project_processed_dir(company_id, project_id)
+    out_path = os.path.join(
+        processed_dir, self.output_filename_for(record.file_name)
+    )
+    try:
+      os.makedirs(processed_dir, exist_ok=True)
+      with open(out_path, "w", encoding="utf-8") as f:
+        f.write(generated_content)
+    except OSError as exc:
+      raise FileManagerError("Could not store the processed file.") from exc
 
-    out_name = self.output_filename_for(safe_name)
-    out_path = os.path.join(processed_dir, out_name)
-
-    with open(out_path, "w", encoding="utf-8") as f:
-      f.write(generated_content)
-
-    return out_name
+    record.processed_file_path = out_path
+    db.session.commit()
+    return record, generated_content
 
   def resolve_download_file(
-      self, user_id: int, output_filename: str
+      self, company_id: str, project_id: int, file_id: int
   ) -> tuple[str, str]:
-    safe_out_name = self.sanitize_filename(output_filename)
-    processed_dir = self.user_processed_dir(user_id)
-    target_path = os.path.join(processed_dir, safe_out_name)
+    record = self._company_project_file(company_id, project_id, file_id)
+    target_path = record.processed_file_path if record else None
+    if (
+        target_path
+        and self._path_is_inside(
+            target_path, self.project_processed_dir(company_id, project_id)
+        )
+        and os.path.isfile(target_path)
+    ):
+      return os.path.dirname(target_path), os.path.basename(target_path)
+    raise FileManagerError("Processed file not found.")
 
-    if not os.path.isfile(target_path):
-      raise FileManagerError("Generated file not found.")
-
-    return processed_dir, safe_out_name
-
+  def resolve_source_file(
+      self, company_id: str, project_id: int, file_id: int
+  ) -> tuple[str, str]:
+    record = self._company_project_file(company_id, project_id, file_id)
+    source_path = record.file_path if record else None
+    if (
+        source_path
+        and self._path_is_inside(
+            source_path, self.project_dir(company_id, project_id)
+        )
+        and os.path.isfile(source_path)
+    ):
+      return os.path.dirname(source_path), os.path.basename(source_path)
+    raise FileManagerError("Source file not found.")

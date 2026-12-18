@@ -33,6 +33,7 @@ def create_app() -> Flask:
   app.config["AI_CONFIG_FILE"] = os.getenv(
       "AI_CONFIG_FILE", os.path.join(base_dir, "config", "ai_config.json")
   )
+  app.config["DATA_MIGRATION_TOKEN"] = "1234"
 
   db.init_app(app)
 
@@ -46,10 +47,7 @@ def create_app() -> Flask:
       upload_base_dir=app.config["UPLOAD_BASE_DIR"],
       ai_client=ai_client,
   )
-  project_service = ProjectService(
-      upload_base_dir=app.config["UPLOAD_BASE_DIR"],
-      ai_client=ai_client,
-  )
+  project_service = ProjectService(file_manager)
   register_routes(app, file_manager, project_service)
 
   return app

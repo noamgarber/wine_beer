@@ -1,7 +1,6 @@
 import logging
 
 from models import Role, User, db
-from . import ServiceError
 
 logger = logging.getLogger(__name__)
 
@@ -14,36 +13,9 @@ def authenticate_user(email: str, password: str) -> User | None:
   return None
 
 
+def get_user(user_id: int) -> User | None:
+  return db.session.get(User, user_id)
+
+
 def list_roles() -> list[Role]:
   return Role.query.order_by(Role.name.asc()).all()
-
-
-def register_user(
-    name: str,
-    last_name: str,
-    email: str,
-    password: str,
-    role_id: int | None,
-) -> User:
-  selected_role = db.session.get(Role, role_id) if role_id is not None else None
-  if not name or not last_name or not email or not password or not selected_role:
-    raise ServiceError("Please complete all fields and select a valid role.")
-  if User.query.filter_by(email=email).first():
-    raise ServiceError("An account with this email already exists.")
-
-  new_user = User(
-      name=name,
-      last_name=last_name,
-      email=email,
-      role_id=selected_role.id,
-  )
-  new_user.set_password(password)
-  db.session.add(new_user)
-  db.session.commit()
-
-  logger.info(
-      "Registered new user '%s' with role '%s'",
-      new_user.email,
-      selected_role.name,
-  )
-  return new_user
