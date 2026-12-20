@@ -35,6 +35,7 @@ from .serializers import (
     company_to_dict,
     entity_type_to_dict,
     project_file_to_dict,
+    project_company_to_dict,
     project_to_dict,
     user_to_dict,
 )
@@ -409,7 +410,7 @@ def create_api_blueprint(
   @api_blueprint.get("/projects/<int:project_id>")
   @api_login_required
   def get_project(project_id: int):
-    project = project_service.get_owned_project(
+    project = project_service.get_project_for_company(
         session["user"]["company"]["id"], project_id
     )
     if project is None:
@@ -418,11 +419,71 @@ def create_api_blueprint(
         "project": project_to_dict(project),
     }), 200
 
+  @api_blueprint.get("/projects/<int:project_id>/companies")
+  @api_login_required
+  def get_project_companies(project_id: int):
+    project = project_service.get_project_for_company(
+        session["user"]["company"]["id"], project_id
+    )
+    if project is None:
+      return jsonify({"error": "Project not found."}), 404
+    return jsonify({
+        "companies": [
+            project_company_to_dict(company)
+            for company in sorted(
+                project.companies, key=lambda company: company.name
+            )
+        ]
+    }), 200
+
+  @api_blueprint.get(
+      "/projects/<int:project_id>/available-companies"
+  )
+  @api_login_required
+  @company_admin_required
+  def get_available_project_companies(project_id: int):
+    try:
+      companies = project_service.list_available_companies(
+          session["user"]["company"]["id"], project_id
+      )
+    except ServiceError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
+    return jsonify({
+        "companies": [
+            project_company_to_dict(company) for company in companies
+        ]
+    }), 200
+
+  @api_blueprint.post("/projects/<int:project_id>/companies")
+  @api_login_required
+  @company_admin_required
+  def add_project_company(project_id: int):
+    data = _json_object()
+    if data is None:
+      return jsonify({"error": "A JSON object is required."}), 400
+    try:
+      invited_company_id = _string_value(data, "company_id")
+      project = project_service.add_company_to_project(
+          session["user"]["company"]["id"],
+          project_id,
+          invited_company_id,
+      )
+    except ServiceError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
+    return jsonify({
+        "companies": [
+            project_company_to_dict(company)
+            for company in sorted(
+                project.companies, key=lambda company: company.name
+            )
+        ]
+    }), 200
+
   @api_blueprint.get("/projects/<int:project_id>/files")
   @api_login_required
   def list_project_files(project_id: int):
     company_id = session["user"]["company"]["id"]
-    project = project_service.get_owned_project(company_id, project_id)
+    project = project_service.get_project_for_company(company_id, project_id)
     if project is None:
       return jsonify({"error": "Project not found."}), 404
     files = file_manager.list_project_files(company_id, project_id)
@@ -434,7 +495,7 @@ def create_api_blueprint(
   @api_login_required
   def upload_project_file(project_id: int):
     company_id = session["user"]["company"]["id"]
-    project = project_service.get_owned_project(company_id, project_id)
+    project = project_service.get_project_for_company(company_id, project_id)
     if project is None:
       return jsonify({"error": "Project not found."}), 404
     try:
@@ -451,7 +512,7 @@ def create_api_blueprint(
   @api_login_required
   def process_project_file(project_id: int, file_id: int):
     company_id = session["user"]["company"]["id"]
-    if project_service.get_owned_project(company_id, project_id) is None:
+    if project_service.get_project_for_company(company_id, project_id) is None:
       return jsonify({"error": "Project not found."}), 404
     try:
       project_file = project_service.process_file(
@@ -470,7 +531,7 @@ def create_api_blueprint(
   @api_login_required
   def get_project_source_file(project_id: int, file_id: int):
     company_id = session["user"]["company"]["id"]
-    if project_service.get_owned_project(company_id, project_id) is None:
+    if project_service.get_project_for_company(company_id, project_id) is None:
       return jsonify({"error": "Project not found."}), 404
     try:
       source_dir, source_name = file_manager.resolve_source_file(
@@ -488,7 +549,7 @@ def create_api_blueprint(
   @api_login_required
   def download_project_file(project_id: int, file_id: int):
     company_id = session["user"]["company"]["id"]
-    if project_service.get_owned_project(company_id, project_id) is None:
+    if project_service.get_project_for_company(company_id, project_id) is None:
       return jsonify({"error": "Project not found."}), 404
     try:
       processed_dir, processed_name = file_manager.resolve_download_file(

@@ -3,7 +3,7 @@ import logging
 import re
 
 from integrations.ai_client import AIClientError
-from models import Project, ProjectFile, db
+from models import Company, Project, ProjectFile, db
 
 from . import ServiceError
 from .files import FileManager, FileManagerError
@@ -73,7 +73,9 @@ class ProjectService:
 
   def list_projects(self, company_id: str) -> list[Project]:
     return (
-        Project.query.filter_by(company_id=company_id)
+        Project.query.join(Project.companies)
+        .filter(Company.id == company_id)
+        .distinct()
         .order_by(Project.created_at.desc(), Project.id.desc())
         .all()
     )
@@ -87,8 +89,13 @@ class ProjectService:
     if len(name) > 200:
       raise ServiceError("Project name must be 200 characters or fewer.")
 
+    company = db.session.get(Company, company_id)
+    if company is None:
+      raise ServiceError("Company not found.", 404)
+
     project = Project(
-        company_id=company_id,
+        creator_company=company,
+        companies=[company],
         name=name,
     )
     db.session.add(project)
@@ -128,11 +135,40 @@ class ProjectService:
     db.session.commit()
     return project_file
 
-  def get_owned_project(
+  def get_project_for_company(
       self, company_id: str, project_id: int | str
   ) -> Project | None:
     if not str(project_id).isdigit():
       return None
-    return Project.query.filter_by(
-        id=int(project_id), company_id=company_id
+    return Project.query.filter(
+        Project.id == int(project_id),
+        Project.companies.any(Company.id == company_id),
     ).first()
+
+  def list_available_companies(
+      self, company_id: str, project_id: int
+  ) -> list[Company]:
+    if self.get_project_for_company(company_id, project_id) is None:
+      raise ServiceError("Project not found.", 404)
+    return (
+        Company.query.filter(
+            Company.id != company_id,
+            ~Company.projects.any(Project.id == project_id),
+        )
+        .order_by(Company.name.asc(), Company.id.asc())
+        .all()
+    )
+
+  def add_company_to_project(
+      self, company_id: str, project_id: int, invited_company_id: str
+  ) -> Project:
+    project = self.get_project_for_company(company_id, project_id)
+    if project is None:
+      raise ServiceError("Project not found.", 404)
+    invited_company = db.session.get(Company, invited_company_id)
+    if invited_company is None:
+      raise ServiceError("Company not found.", 404)
+    if invited_company not in project.companies:
+      project.companies.append(invited_company)
+      db.session.commit()
+    return project

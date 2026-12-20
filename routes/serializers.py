@@ -62,11 +62,28 @@ def iso_utc(value: datetime) -> str:
 def project_to_dict(project: Project) -> dict:
   return {
       "id": project.id,
-      "company_id": project.company_id,
+      "companies": [
+          project_company_to_dict(company)
+          for company in sorted(
+              project.companies, key=lambda company: company.name
+          )
+      ],
       "name": project.name,
       "created_at": iso_utc(project.created_at),
       "customer_name": project.customer_name,
       "customer_address": project.customer_address,
+  }
+
+
+def project_company_to_dict(company: Company) -> dict:
+  return {
+      "id": company.id,
+      "name": company.name,
+      "entity_type": {
+          "id": company.entity_type.id,
+          "code": company.entity_type.code,
+          "name": company.entity_type.name,
+      },
   }
 
 

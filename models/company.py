@@ -25,7 +25,15 @@ class Company(db.Model):
   logo_path = db.Column(db.String(1024), nullable=True)
 
   users = db.relationship("User", back_populates="company", lazy=True)
-  projects = db.relationship("Project", back_populates="company", lazy=True)
+  created_projects = db.relationship(
+      "Project", back_populates="creator_company", lazy=True
+  )
+  projects = db.relationship(
+      "Project",
+      secondary="project_companies",
+      back_populates="companies",
+      lazy=True,
+  )
   entity_type = db.relationship("EntityType", back_populates="companies")
 
   def __repr__(self) -> str:

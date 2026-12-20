@@ -5,6 +5,23 @@ from sqlalchemy import UniqueConstraint
 from .user import db
 
 
+project_companies = db.Table(
+    "project_companies",
+    db.Column(
+        "project_id",
+        db.Integer,
+        db.ForeignKey("projects.id"),
+        primary_key=True,
+    ),
+    db.Column(
+        "company_id",
+        db.String(36),
+        db.ForeignKey("companies.id"),
+        primary_key=True,
+    ),
+)
+
+
 def utc_now() -> datetime:
   return datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -13,7 +30,8 @@ class Project(db.Model):
   __tablename__ = "projects"
 
   id = db.Column(db.Integer, primary_key=True)
-  company_id = db.Column(
+  creator_company_id = db.Column(
+      "company_id",
       db.String(36),
       db.ForeignKey("companies.id"),
       nullable=False,
@@ -24,7 +42,15 @@ class Project(db.Model):
   customer_name = db.Column(db.String(255), nullable=True)
   customer_address = db.Column(db.Text, nullable=True)
 
-  company = db.relationship("Company", back_populates="projects")
+  creator_company = db.relationship(
+      "Company", back_populates="created_projects"
+  )
+  companies = db.relationship(
+      "Company",
+      secondary=project_companies,
+      back_populates="projects",
+      lazy=True,
+  )
   files = db.relationship("ProjectFile", back_populates="project", lazy=True)
 
   def __repr__(self) -> str:
