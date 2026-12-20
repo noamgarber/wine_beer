@@ -4,7 +4,7 @@ import uuid
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from models import Company, Role, User, db
+from models import Company, EntityType, Role, User, db
 
 from . import ServiceError
 
@@ -23,6 +23,7 @@ ADDRESS_FIELDS = {
 
 def register_company_admin(
     company_name: str,
+    entity_type_code: str,
     name: str,
     last_name: str,
     email: str,
@@ -36,11 +37,15 @@ def register_company_admin(
   if User.query.filter_by(email=email).first():
     raise ServiceError("An account with this email already exists.")
 
+  entity_type = EntityType.query.filter_by(code=entity_type_code).first()
+  if entity_type is None or not entity_type.enabled:
+    raise ServiceError("Please select an enabled entity type.")
+
   admin_role = Role.query.filter_by(name="Admin").first()
   if admin_role is None:
     raise ServiceError("The Admin role is not configured.", 500)
 
-  company = Company(name=company_name)
+  company = Company(name=company_name, entity_type_id=entity_type.id)
   db.session.add(company)
   db.session.flush()
 
@@ -61,6 +66,14 @@ def register_company_admin(
       user.email,
   )
   return company
+
+
+def list_entity_types() -> list[EntityType]:
+  entity_types = EntityType.query.all()
+  order = {"iep": 0, "remediator": 1, "doctor": 2, "client": 3}
+  return sorted(
+      entity_types, key=lambda entity_type: order.get(entity_type.code, 99)
+  )
 
 
 def get_company(company_id: str) -> Company | None:

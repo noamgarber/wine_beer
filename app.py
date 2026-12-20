@@ -3,7 +3,7 @@ import os
 
 from flask import Flask
 from integrations.ai_client import AIClient, AIConfig
-from models import db, seed_default_roles
+from models import db, seed_default_roles, seed_entity_types
 from routes import register_routes
 from services.files import FileManager
 from services.projects import ProjectService
@@ -38,6 +38,7 @@ def create_app() -> Flask:
   with app.app_context():
     db.create_all()
     seed_default_roles()
+    seed_entity_types()
 
   ai_config = AIConfig.from_file(app.config["AI_CONFIG_FILE"], base_dir=base_dir)
   ai_client = AIClient(ai_config)

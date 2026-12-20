@@ -22,6 +22,7 @@ from services.companies import (
     delete_company_user,
     get_company_logo,
     get_company as get_company_by_id,
+    list_entity_types,
     list_company_users,
     register_company_admin,
     save_company_logo,
@@ -32,6 +33,7 @@ from services.projects import ProjectService
 from .decorators import api_login_required, company_admin_required
 from .serializers import (
     company_to_dict,
+    entity_type_to_dict,
     project_file_to_dict,
     project_to_dict,
     user_to_dict,
@@ -279,6 +281,16 @@ def create_api_blueprint(
     roles = list_roles()
     return jsonify([{"id": role.id, "name": role.name} for role in roles]), 200
 
+  @api_blueprint.get("/entity-types")
+  def api_entity_types():
+    entity_types = list_entity_types()
+    return jsonify({
+        "entity_types": [
+            entity_type_to_dict(entity_type)
+            for entity_type in entity_types
+        ]
+    }), 200
+
   @api_blueprint.post("/register")
   def api_register():
     if session.get("user"):
@@ -294,8 +306,11 @@ def create_api_blueprint(
       email = _string_value(data, "email", lowercase=True)
       password = _string_value(data, "password", strip=False)
       company_name = _string_value(data, "company_name")
+      entity_type_code = _string_value(
+          data, "entity_type_code", lowercase=True
+      )
       company = register_company_admin(
-          company_name, name, last_name, email, password
+          company_name, entity_type_code, name, last_name, email, password
       )
     except ServiceError as exc:
       return jsonify({"error": str(exc)}), exc.status_code

@@ -2,13 +2,23 @@ from datetime import datetime, timezone
 import json
 import os
 
-from models import Company, Project, ProjectFile, User
+from models import Company, EntityType, Project, ProjectFile, User
+
+
+def entity_type_to_dict(entity_type: EntityType) -> dict:
+  return {
+      "id": entity_type.id,
+      "code": entity_type.code,
+      "name": entity_type.name,
+      "enabled": entity_type.enabled,
+  }
 
 
 def company_to_dict(company: Company) -> dict:
   return {
       "id": company.id,
       "name": company.name,
+      "entity_type": entity_type_to_dict(company.entity_type),
       "address": {
           "line_1": company.address_line_1,
           "line_2": company.address_line_2,

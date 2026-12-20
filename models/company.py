@@ -10,6 +10,9 @@ class Company(db.Model):
       db.String(36), primary_key=True, default=lambda: str(uuid.uuid4())
   )
   name = db.Column(db.String(200), nullable=False)
+  entity_type_id = db.Column(
+      db.Integer, db.ForeignKey("entity_types.id"), nullable=False
+  )
   address_line_1 = db.Column(db.String(255), nullable=True)
   address_line_2 = db.Column(db.String(255), nullable=True)
   city = db.Column(db.String(100), nullable=True)
@@ -23,6 +26,7 @@ class Company(db.Model):
 
   users = db.relationship("User", back_populates="company", lazy=True)
   projects = db.relationship("Project", back_populates="company", lazy=True)
+  entity_type = db.relationship("EntityType", back_populates="companies")
 
   def __repr__(self) -> str:
     return f"<Company {self.id} {self.name}>"
