@@ -336,7 +336,7 @@ def list_company_users(company_id: str) -> list[User]:
   )
 
 
-def _company_user(company_id: str, user_id: int) -> User | None:
+def _company_user(company_id: str, user_id: str) -> User | None:
   return User.query.filter_by(id=user_id, company_id=company_id).first()
 
 
@@ -374,7 +374,7 @@ def create_company_user(
 
 def update_company_user(
     company_id: str,
-    user_id: int,
+    user_id: str,
     name: str | None = None,
     last_name: str | None = None,
     email: str | None = None,
@@ -429,7 +429,7 @@ def update_company_user(
 
 
 def delete_company_user(
-    company_id: str, user_id: int, acting_user_id: int
+    company_id: str, user_id: str, acting_user_id: str
 ) -> None:
   user = _company_user(company_id, user_id)
   if user is None:

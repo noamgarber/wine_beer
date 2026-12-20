@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import uuid
 
 from sqlalchemy import UniqueConstraint
 
@@ -9,7 +10,7 @@ project_companies = db.Table(
     "project_companies",
     db.Column(
         "project_id",
-        db.Integer,
+        db.String(36),
         db.ForeignKey("projects.id"),
         primary_key=True,
     ),
@@ -29,7 +30,9 @@ def utc_now() -> datetime:
 class Project(db.Model):
   __tablename__ = "projects"
 
-  id = db.Column(db.Integer, primary_key=True)
+  id = db.Column(
+      db.String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+  )
   creator_company_id = db.Column(
       "company_id",
       db.String(36),
@@ -63,9 +66,11 @@ class ProjectFile(db.Model):
       UniqueConstraint("project_id", "file_name", name="uq_project_file_name"),
   )
 
-  id = db.Column(db.Integer, primary_key=True)
+  id = db.Column(
+      db.String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+  )
   project_id = db.Column(
-      db.Integer, db.ForeignKey("projects.id"), nullable=False, index=True
+      db.String(36), db.ForeignKey("projects.id"), nullable=False, index=True
   )
   file_name = db.Column(db.String(255), nullable=False)
   file_path = db.Column(db.String(1024), nullable=False)

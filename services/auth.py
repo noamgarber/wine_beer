@@ -15,7 +15,7 @@ def authenticate_user(email: str, password: str) -> User | None:
   return None
 
 
-def get_user(user_id: int) -> User | None:
+def get_user(user_id: str) -> User | None:
   return db.session.get(User, user_id)
 
 

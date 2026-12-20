@@ -1,3 +1,5 @@
+import uuid
+
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -7,7 +9,9 @@ db = SQLAlchemy()
 class User(db.Model):
   __tablename__ = "users"
 
-  id = db.Column(db.Integer, primary_key=True)
+  id = db.Column(
+      db.String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+  )
   name = db.Column(db.String(100), nullable=False)
   last_name = db.Column(db.String(100), nullable=False)
   email = db.Column(db.String(255), unique=True, nullable=False, index=True)

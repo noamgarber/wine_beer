@@ -15,18 +15,18 @@ class FileManager:
     self.upload_base_dir = upload_base_dir
     self.ai_client = ai_client
 
-  def project_dir(self, project_id: int) -> str:
+  def project_dir(self, project_id: str) -> str:
     return os.path.join(
         self.upload_base_dir,
         "projects",
         str(project_id),
     )
 
-  def project_processed_dir(self, project_id: int) -> str:
+  def project_processed_dir(self, project_id: str) -> str:
     return os.path.join(self.project_dir(project_id), "processed")
 
   def _project_file_is_inside(
-      self, path: str, project_id: int, processed: bool = False
+      self, path: str, project_id: str, processed: bool = False
   ) -> bool:
     project = db.session.get(Project, project_id)
     roots = [self.project_dir(project_id)]
@@ -65,14 +65,14 @@ class FileManager:
     return safe_name
 
   @staticmethod
-  def _company_project(company_id: str, project_id: int) -> Project | None:
+  def _company_project(company_id: str, project_id: str) -> Project | None:
     return Project.query.filter(
         Project.id == project_id,
         Project.companies.any(Company.id == company_id),
     ).first()
 
   def _company_project_file(
-      self, company_id: str, project_id: int, file_id: int
+      self, company_id: str, project_id: str, file_id: str
   ) -> ProjectFile | None:
     return (
         ProjectFile.query.join(Project)
@@ -85,7 +85,7 @@ class FileManager:
     )
 
   def list_project_files(
-      self, company_id: str, project_id: int
+      self, company_id: str, project_id: str
   ) -> list[ProjectFile]:
     if self._company_project(company_id, project_id) is None:
       raise FileManagerError("Project not found.")
@@ -102,7 +102,7 @@ class FileManager:
     ]
 
   def save_uploaded_file(
-      self, company_id: str, project_id: int, file_storage
+      self, company_id: str, project_id: str, file_storage
   ) -> ProjectFile:
     if self._company_project(company_id, project_id) is None:
       raise FileManagerError("Project not found.")
@@ -140,7 +140,7 @@ class FileManager:
     return record
 
   def process_project_file(
-      self, company_id: str, project_id: int, file_id: int
+      self, company_id: str, project_id: str, file_id: str
   ) -> tuple[ProjectFile, str]:
     if self._company_project(company_id, project_id) is None:
       raise FileManagerError("Project not found.")
@@ -170,7 +170,7 @@ class FileManager:
     return record, generated_content
 
   def resolve_download_file(
-      self, company_id: str, project_id: int, file_id: int
+      self, company_id: str, project_id: str, file_id: str
   ) -> tuple[str, str]:
     record = self._company_project_file(company_id, project_id, file_id)
     target_path = record.processed_file_path if record else None
@@ -185,7 +185,7 @@ class FileManager:
     raise FileManagerError("Processed file not found.")
 
   def resolve_source_file(
-      self, company_id: str, project_id: int, file_id: int
+      self, company_id: str, project_id: str, file_id: str
   ) -> tuple[str, str]:
     record = self._company_project_file(company_id, project_id, file_id)
     source_path = record.file_path if record else None

@@ -126,7 +126,7 @@ class ProjectService:
     return project
 
   def process_file(
-      self, company_id: str, project_id: int, file_id: int
+      self, company_id: str, project_id: str, file_id: str
   ) -> ProjectFile:
     project_file, raw = self.file_manager.process_project_file(
         company_id, project_id, file_id
@@ -136,17 +136,15 @@ class ProjectService:
     return project_file
 
   def get_project_for_company(
-      self, company_id: str, project_id: int | str
+      self, company_id: str, project_id: str
   ) -> Project | None:
-    if not str(project_id).isdigit():
-      return None
     return Project.query.filter(
-        Project.id == int(project_id),
+        Project.id == project_id,
         Project.companies.any(Company.id == company_id),
     ).first()
 
   def list_available_companies(
-      self, company_id: str, project_id: int
+      self, company_id: str, project_id: str
   ) -> list[Company]:
     if self.get_project_for_company(company_id, project_id) is None:
       raise ServiceError("Project not found.", 404)
@@ -160,7 +158,7 @@ class ProjectService:
     )
 
   def add_company_to_project(
-      self, company_id: str, project_id: int, invited_company_id: str
+      self, company_id: str, project_id: str, invited_company_id: str
   ) -> Project:
     project = self.get_project_for_company(company_id, project_id)
     if project is None:

@@ -1,4 +1,5 @@
 import logging
+from uuid import UUID
 
 from flask import (
     Blueprint,
@@ -208,10 +209,11 @@ def create_api_blueprint(
         "user": user_to_dict(user, include_company=False)
     }), 201
 
-  @api_blueprint.patch("/company/users/<int:user_id>")
+  @api_blueprint.patch("/company/users/<uuid:user_id>")
   @api_login_required
   @company_admin_required
-  def edit_company_user(user_id: int):
+  def edit_company_user(user_id: UUID):
+    user_id = str(user_id)
     data = _json_object()
     if data is None:
       return jsonify({"error": "A JSON object is required."}), 400
@@ -252,10 +254,11 @@ def create_api_blueprint(
         "user": user_to_dict(user, include_company=False)
     }), 200
 
-  @api_blueprint.delete("/company/users/<int:user_id>")
+  @api_blueprint.delete("/company/users/<uuid:user_id>")
   @api_login_required
   @company_admin_required
-  def remove_company_user(user_id: int):
+  def remove_company_user(user_id: UUID):
+    user_id = str(user_id)
     try:
       delete_company_user(
           company_id=session["user"]["company"]["id"],
@@ -407,9 +410,10 @@ def create_api_blueprint(
         ],
     }), 201
 
-  @api_blueprint.get("/projects/<int:project_id>")
+  @api_blueprint.get("/projects/<uuid:project_id>")
   @api_login_required
-  def get_project(project_id: int):
+  def get_project(project_id: UUID):
+    project_id = str(project_id)
     project = project_service.get_project_for_company(
         session["user"]["company"]["id"], project_id
     )
@@ -419,9 +423,10 @@ def create_api_blueprint(
         "project": project_to_dict(project),
     }), 200
 
-  @api_blueprint.get("/projects/<int:project_id>/companies")
+  @api_blueprint.get("/projects/<uuid:project_id>/companies")
   @api_login_required
-  def get_project_companies(project_id: int):
+  def get_project_companies(project_id: UUID):
+    project_id = str(project_id)
     project = project_service.get_project_for_company(
         session["user"]["company"]["id"], project_id
     )
@@ -437,11 +442,12 @@ def create_api_blueprint(
     }), 200
 
   @api_blueprint.get(
-      "/projects/<int:project_id>/available-companies"
+      "/projects/<uuid:project_id>/available-companies"
   )
   @api_login_required
   @company_admin_required
-  def get_available_project_companies(project_id: int):
+  def get_available_project_companies(project_id: UUID):
+    project_id = str(project_id)
     try:
       companies = project_service.list_available_companies(
           session["user"]["company"]["id"], project_id
@@ -454,10 +460,11 @@ def create_api_blueprint(
         ]
     }), 200
 
-  @api_blueprint.post("/projects/<int:project_id>/companies")
+  @api_blueprint.post("/projects/<uuid:project_id>/companies")
   @api_login_required
   @company_admin_required
-  def add_project_company(project_id: int):
+  def add_project_company(project_id: UUID):
+    project_id = str(project_id)
     data = _json_object()
     if data is None:
       return jsonify({"error": "A JSON object is required."}), 400
@@ -479,9 +486,10 @@ def create_api_blueprint(
         ]
     }), 200
 
-  @api_blueprint.get("/projects/<int:project_id>/files")
+  @api_blueprint.get("/projects/<uuid:project_id>/files")
   @api_login_required
-  def list_project_files(project_id: int):
+  def list_project_files(project_id: UUID):
+    project_id = str(project_id)
     company_id = session["user"]["company"]["id"]
     project = project_service.get_project_for_company(company_id, project_id)
     if project is None:
@@ -491,9 +499,10 @@ def create_api_blueprint(
         "files": [project_file_to_dict(file) for file in files]
     }), 200
 
-  @api_blueprint.post("/projects/<int:project_id>/files")
+  @api_blueprint.post("/projects/<uuid:project_id>/files")
   @api_login_required
-  def upload_project_file(project_id: int):
+  def upload_project_file(project_id: UUID):
+    project_id = str(project_id)
     company_id = session["user"]["company"]["id"]
     project = project_service.get_project_for_company(company_id, project_id)
     if project is None:
@@ -507,10 +516,12 @@ def create_api_blueprint(
     return jsonify({"file": project_file_to_dict(project_file)}), 201
 
   @api_blueprint.post(
-      "/projects/<int:project_id>/files/<int:file_id>/process"
+      "/projects/<uuid:project_id>/files/<uuid:file_id>/process"
   )
   @api_login_required
-  def process_project_file(project_id: int, file_id: int):
+  def process_project_file(project_id: UUID, file_id: UUID):
+    project_id = str(project_id)
+    file_id = str(file_id)
     company_id = session["user"]["company"]["id"]
     if project_service.get_project_for_company(company_id, project_id) is None:
       return jsonify({"error": "Project not found."}), 404
@@ -526,10 +537,12 @@ def create_api_blueprint(
     return jsonify({"file": project_file_to_dict(project_file)}), 200
 
   @api_blueprint.get(
-      "/projects/<int:project_id>/files/<int:file_id>/source"
+      "/projects/<uuid:project_id>/files/<uuid:file_id>/source"
   )
   @api_login_required
-  def get_project_source_file(project_id: int, file_id: int):
+  def get_project_source_file(project_id: UUID, file_id: UUID):
+    project_id = str(project_id)
+    file_id = str(file_id)
     company_id = session["user"]["company"]["id"]
     if project_service.get_project_for_company(company_id, project_id) is None:
       return jsonify({"error": "Project not found."}), 404
@@ -544,10 +557,12 @@ def create_api_blueprint(
     )
 
   @api_blueprint.get(
-      "/projects/<int:project_id>/files/<int:file_id>/download"
+      "/projects/<uuid:project_id>/files/<uuid:file_id>/download"
   )
   @api_login_required
-  def download_project_file(project_id: int, file_id: int):
+  def download_project_file(project_id: UUID, file_id: UUID):
+    project_id = str(project_id)
+    file_id = str(file_id)
     company_id = session["user"]["company"]["id"]
     if project_service.get_project_for_company(company_id, project_id) is None:
       return jsonify({"error": "Project not found."}), 404
