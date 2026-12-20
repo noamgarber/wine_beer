@@ -45,12 +45,7 @@ def user_to_dict(user: User) -> dict:
       "last_name": user.last_name,
       "email": user.email,
       "roles": [
-          {
-              "id": role.id,
-              "name": role.name,
-              "description": role.description,
-          }
-          for role in sorted(user.roles, key=lambda role: role.name)
+          role.id for role in sorted(user.roles, key=lambda role: role.name)
       ],
       "company": company_to_dict(user.company),
   }

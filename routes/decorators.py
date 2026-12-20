@@ -25,10 +25,14 @@ def api_login_required(view_func):
 def company_admin_required(view_func):
   @wraps(view_func)
   def wrapped(*args, **kwargs):
-    user = session.get("user")
-    if not user:
+    session_user = session.get("user")
+    if not session_user:
       return jsonify({"error": "Authentication required."}), 401
-    if not any(role.get("name") == "Admin" for role in user.get("roles", [])):
+    user = get_user(session_user.get("id"))
+    if user is None:
+      session.pop("user", None)
+      return jsonify({"error": "Authentication required."}), 401
+    if not any(role.name == "Admin" for role in user.roles):
       return jsonify({"error": "Company Admin access required."}), 403
     return view_func(*args, **kwargs)
 
