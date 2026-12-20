@@ -38,8 +38,8 @@ def company_to_dict(company: Company) -> dict:
   }
 
 
-def user_to_dict(user: User) -> dict:
-  return {
+def user_to_dict(user: User, include_company: bool = True) -> dict:
+  result = {
       "id": user.id,
       "name": user.name,
       "last_name": user.last_name,
@@ -47,8 +47,10 @@ def user_to_dict(user: User) -> dict:
       "roles": [
           role.id for role in sorted(user.roles, key=lambda role: role.name)
       ],
-      "company": company_to_dict(user.company),
   }
+  if include_company:
+    result["company"] = company_to_dict(user.company)
+  return result
 
 
 def iso_utc(value: datetime) -> str:

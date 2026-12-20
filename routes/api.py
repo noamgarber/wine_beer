@@ -178,7 +178,11 @@ def create_api_blueprint(
   def get_company_users():
     company_id = session["user"]["company"]["id"]
     users = list_company_users(company_id)
-    return jsonify({"users": [user_to_dict(user) for user in users]}), 200
+    return jsonify({
+        "users": [
+            user_to_dict(user, include_company=False) for user in users
+        ]
+    }), 200
 
   @api_blueprint.post("/company/users")
   @api_login_required
@@ -199,7 +203,9 @@ def create_api_blueprint(
       )
     except ServiceError as exc:
       return jsonify({"error": str(exc)}), exc.status_code
-    return jsonify({"user": user_to_dict(user)}), 201
+    return jsonify({
+        "user": user_to_dict(user, include_company=False)
+    }), 201
 
   @api_blueprint.patch("/company/users/<int:user_id>")
   @api_login_required
@@ -241,7 +247,9 @@ def create_api_blueprint(
       )
     except ServiceError as exc:
       return jsonify({"error": str(exc)}), exc.status_code
-    return jsonify({"user": user_to_dict(user)}), 200
+    return jsonify({
+        "user": user_to_dict(user, include_company=False)
+    }), 200
 
   @api_blueprint.delete("/company/users/<int:user_id>")
   @api_login_required
