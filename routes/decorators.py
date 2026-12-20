@@ -28,7 +28,7 @@ def company_admin_required(view_func):
     user = session.get("user")
     if not user:
       return jsonify({"error": "Authentication required."}), 401
-    if user.get("role") != "Admin":
+    if not any(role.get("name") == "Admin" for role in user.get("roles", [])):
       return jsonify({"error": "Company Admin access required."}), 403
     return view_func(*args, **kwargs)
 

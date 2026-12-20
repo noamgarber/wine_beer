@@ -1,7 +1,8 @@
 from .project import Project, ProjectFile
 from .company import Company
 from .entity_type import EntityType
-from .user import Role, User, db, seed_default_roles
+from .role import Role, seed_default_roles
+from .user import User, db
 
 __all__ = [
     "Company",

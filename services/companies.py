@@ -41,9 +41,13 @@ def register_company_admin(
   if entity_type is None or not entity_type.enabled:
     raise ServiceError("Please select an enabled entity type.")
 
-  admin_role = Role.query.filter_by(name="Admin").first()
+  admin_role = next(
+      (role for role in entity_type.roles if role.name == "Admin"), None
+  )
   if admin_role is None:
-    raise ServiceError("The Admin role is not configured.", 500)
+    raise ServiceError(
+        "The Admin role is not configured for this entity type.", 500
+    )
 
   company = Company(name=company_name, entity_type_id=entity_type.id)
   db.session.add(company)
@@ -53,8 +57,8 @@ def register_company_admin(
       name=name,
       last_name=last_name,
       email=email,
-      role_id=admin_role.id,
       company_id=company.id,
+      roles=[admin_role],
   )
   user.set_password(password)
   db.session.add(user)
@@ -342,25 +346,24 @@ def create_company_user(
     last_name: str,
     email: str,
     password: str,
-    role_id: int | None,
+    role_ids: list[int],
 ) -> User:
   if not name or not last_name or not email or not password:
     raise ServiceError("Please complete all required fields.")
   if User.query.filter_by(email=email).first():
     raise ServiceError("An account with this email already exists.")
 
-  role = db.session.get(Role, role_id) if role_id is not None else None
-  if role is None:
-    raise ServiceError("Please select a valid role.")
-  if get_company(company_id) is None:
+  company = get_company(company_id)
+  if company is None:
     raise ServiceError("Company not found.", 404)
+  roles = _company_roles(company, role_ids)
 
   user = User(
       name=name,
       last_name=last_name,
       email=email,
-      role_id=role.id,
       company_id=company_id,
+      roles=roles,
   )
   user.set_password(password)
   db.session.add(user)
@@ -376,16 +379,25 @@ def update_company_user(
     last_name: str | None = None,
     email: str | None = None,
     password: str | None = None,
-    role_id: int | None = None,
-    update_role: bool = False,
+    role_ids: list[int] | None = None,
 ) -> User:
   user = _company_user(company_id, user_id)
   if user is None:
     raise ServiceError("User not found in this company.", 404)
+  if role_ids is not None:
+    roles = _company_roles(user.company, role_ids)
+    if (
+        _has_admin_role(user)
+        and not any(role.name == "Admin" for role in roles)
+        and _company_admin_count(company_id) <= 1
+    ):
+      raise ServiceError("A company must have at least one Admin.")
+  else:
+    roles = None
   if all(
       value is None
       for value in (name, last_name, email, password)
-  ) and not update_role:
+  ) and role_ids is None:
     raise ServiceError("At least one user field must be provided.")
 
   if name is not None:
@@ -409,17 +421,8 @@ def update_company_user(
     if not password:
       raise ServiceError("Password cannot be empty.")
     user.set_password(password)
-  if update_role:
-    role = db.session.get(Role, role_id) if role_id is not None else None
-    if role is None:
-      raise ServiceError("Please select a valid role.")
-    if user.role.name == "Admin" and role.name != "Admin":
-      admin_count = User.query.filter_by(
-          company_id=company_id, role_id=user.role_id
-      ).count()
-      if admin_count <= 1:
-        raise ServiceError("A company must have at least one Admin.")
-    user.role_id = role.id
+  if roles is not None:
+    user.roles = roles
 
   db.session.commit()
   return user
@@ -433,13 +436,47 @@ def delete_company_user(
     raise ServiceError("User not found in this company.", 404)
   if user.id == acting_user_id:
     raise ServiceError("You cannot delete your own account.")
-  if user.role.name == "Admin":
-    admin_count = User.query.filter_by(
-        company_id=company_id, role_id=user.role_id
-    ).count()
-    if admin_count <= 1:
-      raise ServiceError("A company must have at least one Admin.")
+  if _has_admin_role(user) and _company_admin_count(company_id) <= 1:
+    raise ServiceError("A company must have at least one Admin.")
 
   db.session.delete(user)
   db.session.commit()
   logger.info("Removed user %s from company %s", user_id, company_id)
+
+
+def _company_roles(company: Company, role_ids: list[int]) -> list[Role]:
+  if not isinstance(role_ids, list) or not role_ids:
+    raise ServiceError("At least one role must be selected.")
+  if any(
+      not isinstance(role_id, int) or isinstance(role_id, bool)
+      for role_id in role_ids
+  ):
+    raise ServiceError("Role IDs must be integers.")
+  if len(set(role_ids)) != len(role_ids):
+    raise ServiceError("Duplicate role IDs are not allowed.")
+
+  roles = (
+      Role.query.join(Role.entity_types)
+      .filter(
+          Role.id.in_(role_ids),
+          EntityType.id == company.entity_type_id,
+      )
+      .all()
+  )
+  if len(roles) != len(role_ids):
+    raise ServiceError("Select roles available to this company.")
+  return roles
+
+
+def _has_admin_role(user: User) -> bool:
+  return any(role.name == "Admin" for role in user.roles)
+
+
+def _company_admin_count(company_id: str) -> int:
+  return (
+      User.query.filter(
+          User.company_id == company_id,
+          User.roles.any(Role.name == "Admin"),
+      )
+      .count()
+  )

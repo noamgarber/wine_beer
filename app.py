@@ -37,8 +37,8 @@ def create_app() -> Flask:
 
   with app.app_context():
     db.create_all()
-    seed_default_roles()
     seed_entity_types()
+    seed_default_roles()
 
   ai_config = AIConfig.from_file(app.config["AI_CONFIG_FILE"], base_dir=base_dir)
   ai_client = AIClient(ai_config)

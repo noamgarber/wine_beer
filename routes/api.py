@@ -53,7 +53,7 @@ def _string_value(
     *,
     default: str = "",
     strip: bool = True,
-    lowercase: bool = False,
+    lowercase: bool = False,n
 ) -> str:
   value = data.get(key, default)
   if not isinstance(value, str):
@@ -65,13 +65,14 @@ def _string_value(
   return value
 
 
-def _role_id_value(data: dict) -> int | None:
-  value = data.get("role_id")
-  if isinstance(value, int) and not isinstance(value, bool):
-    return value
-  if isinstance(value, str) and value.isdigit():
-    return int(value)
-  return None
+def _role_ids_value(data: dict) -> list[int]:
+  value = data.get("role_ids")
+  if not isinstance(value, list) or any(
+      not isinstance(role_id, int) or isinstance(role_id, bool)
+      for role_id in value
+  ):
+    raise ServiceError("role_ids must be an array of integer IDs.")
+  return value
 
 
 def create_api_blueprint(
@@ -194,7 +195,7 @@ def create_api_blueprint(
           last_name=_string_value(data, "last_name"),
           email=_string_value(data, "email", lowercase=True),
           password=_string_value(data, "password", strip=False),
-          role_id=_role_id_value(data),
+          role_ids=_role_ids_value(data),
       )
     except ServiceError as exc:
       return jsonify({"error": str(exc)}), exc.status_code
@@ -234,8 +235,9 @@ def create_api_blueprint(
           last_name=last_name,
           email=email,
           password=password,
-          role_id=_role_id_value(data),
-          update_role="role_id" in data,
+          role_ids=(
+              _role_ids_value(data) if "role_ids" in data else None
+          ),
       )
     except ServiceError as exc:
       return jsonify({"error": str(exc)}), exc.status_code
@@ -278,8 +280,31 @@ def create_api_blueprint(
 
   @api_blueprint.get("/roles")
   def api_roles():
-    roles = list_roles()
-    return jsonify([{"id": role.id, "name": role.name} for role in roles]), 200
+    entity_type_code = request.args.get("entity_type_code")
+    if not entity_type_code:
+      session_user = session.get("user")
+      if session_user:
+        entity_type_code = (
+            session_user["company"]["entity_type"]["code"]
+        )
+    if not entity_type_code:
+      return jsonify({
+          "error": "entity_type_code is required when not authenticated."
+      }), 400
+    try:
+      roles = list_roles(entity_type_code.strip().lower())
+    except ServiceError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
+    return jsonify({
+        "roles": [
+            {
+                "id": role.id,
+                "name": role.name,
+                "description": role.description,
+            }
+            for role in roles
+        ]
+    }), 200
 
   @api_blueprint.get("/entity-types")
   def api_entity_types():
