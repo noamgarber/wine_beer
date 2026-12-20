@@ -54,7 +54,7 @@ def _string_value(
     *,
     default: str = "",
     strip: bool = True,
-    lowercase: bool = False,n
+    lowercase: bool = False,
 ) -> str:
   value = data.get(key, default)
   if not isinstance(value, str):
