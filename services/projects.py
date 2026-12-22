@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 def _coerce_processed_report(raw: str):
   """Return a JSON value. Plain text is wrapped so it is not a JSON string."""
   text = raw.strip()
+  logger.info("text: " + text)
   fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, flags=re.DOTALL)
   if fenced:
     text = fenced.group(1).strip()
