@@ -46,5 +46,11 @@ Follow these strict instructions:
 
 Output the complete document ready to be copied into a Word file or estimate software. Start with the title “Stabilization Estimate” and include the property address and client name from the report.
 
+The output should be in a Json format as such: 
+{
+   customer_name: <add client name>
+   customer_addredss: <add client_address>
+   text: <the output of the report>
+}
 
 
