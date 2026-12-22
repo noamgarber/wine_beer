@@ -61,6 +61,7 @@ def _apply_processed_report(project: Project, file: ProjectFile, raw: str) -> No
   processed = _coerce_processed_report(raw)
   customer_name, customer_address = _customer_from_report(processed)
   file.processed_report_json = json.dumps(processed)
+  logger.info("name: " + customer_name + " address " + customer_address)
   if customer_name:
     project.customer_name = customer_name
   if customer_address:
