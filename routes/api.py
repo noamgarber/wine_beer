@@ -31,7 +31,11 @@ from services.companies import (
     update_company_user,
 )
 from services.projects import ProjectService
-from .decorators import api_login_required, company_admin_required
+from .decorators import (
+    api_login_required,
+    company_admin_required,
+    remediator_company_required,
+)
 from .serializers import (
     company_to_dict,
     entity_type_to_dict,
@@ -422,6 +426,34 @@ def create_api_blueprint(
     return jsonify({
         "project": project_to_dict(project),
     }), 200
+
+  @api_blueprint.get(
+      "/projects/<uuid:project_id>/scope-of-work"
+  )
+  @api_login_required
+  @remediator_company_required
+  def get_project_scope_of_work(project_id: UUID):
+    project_id = str(project_id)
+    company_id = session["user"]["company"]["id"]
+    if project_service.get_project_for_company(company_id, project_id) is None:
+      return jsonify({"error": "Project not found."}), 404
+    return jsonify(
+        project_service.get_mock_scope_of_work(project_id)
+    ), 200
+
+  @api_blueprint.post(
+      "/projects/<uuid:project_id>/scope-of-work"
+  )
+  @api_login_required
+  @remediator_company_required
+  def submit_project_scope_of_work(project_id: UUID):
+    project_id = str(project_id)
+    company_id = session["user"]["company"]["id"]
+    if project_service.get_project_for_company(company_id, project_id) is None:
+      return jsonify({"error": "Project not found."}), 404
+    if not isinstance(request.get_json(silent=True), dict):
+      return jsonify({"error": "A JSON object is required."}), 400
+    return "", 200
 
   @api_blueprint.get("/projects/<uuid:project_id>/companies")
   @api_login_required

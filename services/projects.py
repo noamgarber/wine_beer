@@ -10,6 +10,105 @@ from .files import FileManager, FileManagerError
 
 logger = logging.getLogger(__name__)
 
+MOCK_SCOPE_OF_WORK = {
+    "notes": [
+      "some fake notes about the scope of work for this project. This is just a mock example and not real data."
+    ],
+    "scopes": [
+        {
+            "name": "Main Floor Living Room Window",
+            "notes": (
+                "As no demolition of building materials is required in this "
+                "room, containment is not necessary, and HEPA air filtration "
+                "may be used in place of negative air pressure."
+            ),
+            "items": ["HEPA vac exposed area", "SPC of window frame"],
+            "links": [],
+        },
+        {
+            "name": "Main Floor Kitchen Sink, and Lower Cabinetry",
+            "notes": None,
+            "items": [
+                "Set up containment barrier with a window as needed",
+                "Set up decon chamber as needed",
+                "Set up negative pressure as needed",
+                "Set up door containment if necessary",
+                "Tear out baseboard and inspect",
+                (
+                    "Detach supply lines, garbage disposal, and p-trap under "
+                    "kitchen sink if needed (Requires a licensed third-party "
+                    "plumber. Not included in this scope of work.)"
+                ),
+                (
+                    "Remove base of lower cabinet underneath sink and perform "
+                    "exploratory cut up to 4 linear ft"
+                ),
+                "Tear out dry wall up to 4 sq ft as need",
+                "HEPA vac exposed area",
+                "Haul debris",
+            ],
+            "links": [],
+        },
+        {
+            "name": "Main Floor Hall Bathroom",
+            "notes": (
+                "This area will be executed from the back of shower in the "
+                "adjacent room or behind refrigerator"
+            ),
+            "items": [
+                "Set up door containment if necessary",
+                "Set up containment barrier with a window as needed",
+                "Set up decon chamber as needed",
+                "Set up negative pressure as needed",
+                "Tear out baseboard and inspect",
+                "Tear out drywall behind shower up to 4 sq ft",
+                "HEPA vac exposed area",
+                "Haul debris",
+            ],
+            "links": [],
+        },
+        {
+            "name": "Bottom Floor Hallway",
+            "notes": None,
+            "items": [
+                "Set up door containment if necessary",
+                "Set up containment barrier with a window as needed",
+                "Set up decon chamber as needed",
+                "Set up negative pressure as needed",
+                "Tear out baseboard and inspect",
+                "Tear out carpet, carpet pad and tack stripes and dispose",
+                "Tear out existing built-in cabinetry",
+                "Inspect and assess metal duct in the HVAC return",
+                "HEPA vac exposed area",
+                "Haul debris",
+            ],
+            "links": [],
+        },
+        {
+            "name": "Bottom Floor Hall Bathroom",
+            "notes": None,
+            "items": [
+                "Set up door containment barrier with a window as needed",
+                "Set up decon chamber as needed",
+                "Set up negative pressure",
+                (
+                    "Detach supply lines, and toilet (Requires a licensed "
+                    "third-party plumber. Not included in this scope of work)"
+                ),
+                "Remove drywall behind toilet up to 4 sq ft",
+                "Tear out base board and inspect",
+                "Tear out vanity/cabinetry",
+                "Tear out dry wall under the sink up to 4 sq ft",
+                "Tear out drywall flood cut 2 ft throughout the bathroom",
+                "Tear out ceiling up to 6 sq ft above the cabinet",
+                "HEPA vac exposed area",
+                "Haul debris",
+            ],
+            "links": [],
+        },
+    ]
+}
+
 
 def _coerce_processed_report(raw: str):
   """Return a JSON value. Plain text is wrapped so it is not a JSON string."""
@@ -142,6 +241,9 @@ class ProjectService:
         Project.id == project_id,
         Project.companies.any(Company.id == company_id),
     ).first()
+
+  def get_mock_scope_of_work(self, project_id: str) -> dict:
+    return {"project_id": project_id, **MOCK_SCOPE_OF_WORK}
 
   def list_available_companies(
       self, company_id: str, project_id: str
