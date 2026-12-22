@@ -46,11 +46,44 @@ Follow these strict instructions:
 
 Output the complete document ready to be copied into a Word file or estimate software. Start with the title “Stabilization Estimate” and include the property address and client name from the report.
 
+
+--------------------------------------------------------------
+OUTPUT FORMAT FOR THE PYTHON CODE
+
+Exract the scope of work per each inspected area and put it in a json object in this format which will be in the final result:
+{
+   "name": <add here the inspected area>,
+   "notes": <add here notes>,
+   "items": ["HEPA vac exposed area", "SPC of window frame"],
+   "links": [],
+},
+
+The links should be a list of link or links to the area in the origianl pdf file which is related to the inspected area
+
 The output should be in a Json format as such: 
 {
    customer_name: <add client name>
    customer_addredss: <add client_address>
-   text: <the output of the report>
+   scope_of_work: 
+   {
+    "notes": [
+      <PUT HERE A SUMMARY OF THE PEOJECT AND THE SCOPE OF THE WORK>
+    ],
+    "scopes": [ 
+        {
+            "name": <add here the inspected area>,
+            "notes": <add here notes>,
+            "items": ["HEPA vac exposed area", "SPC of window frame"],
+            "links": [],
+        },
+        {
+            "name": <add here the inspected area>,
+            "notes": <add here notes>,
+            "items": ["HEPA vac exposed area", "SPC of window frame"],
+            "links": [],
+        },
+      ]
+   }
 }
 
 
