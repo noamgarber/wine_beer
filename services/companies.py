@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 import uuid
@@ -97,14 +98,36 @@ def _optional_text(value, field_name: str, max_length: int) -> str | None:
   return value or None
 
 
+def _reject_json_constant(value: str) -> None:
+  raise ValueError(f"{value} is not a valid JSON constant.")
+
+
 def update_company_settings(company_id: str, updates: dict) -> Company:
+  company = get_company(company_id)
+  if company is None:
+    raise ServiceError("Company not found.", 404)
+
+  remediator_fields = {
+      "remediator_estimate_introduction",
+      "remediator_estimate_notes",
+      "remediator_general_comments",
+  }
+  if (
+      remediator_fields.intersection(updates)
+      and company.entity_type.code != "remediator"
+  ):
+    raise ServiceError(
+        "Remediator estimate settings are only available to remediator "
+        "companies."
+    )
+
   allowed_fields = {
       "name",
       "address",
       "phone",
       "contact_email",
       "registration_id",
-  }
+  } | remediator_fields
   unknown_fields = set(updates) - allowed_fields
   if unknown_fields:
     raise ServiceError(
@@ -153,9 +176,42 @@ def update_company_settings(company_id: str, updates: dict) -> Company:
           raise ServiceError("Contact email must be a valid email address.")
       normalized_fields[field_name] = value
 
-  company = get_company(company_id)
-  if company is None:
-    raise ServiceError("Company not found.", 404)
+  if "remediator_estimate_introduction" in updates:
+    value = updates["remediator_estimate_introduction"]
+    if value is not None and not isinstance(value, str):
+      raise ServiceError(
+          "remediator_estimate_introduction must be a string or null."
+      )
+    normalized_fields["remediator_estimate_introduction"] = (
+        value.strip() or None if value is not None else None
+    )
+
+  if "remediator_general_comments" in updates:
+    value = updates["remediator_general_comments"]
+    if value is not None and not isinstance(value, str):
+      raise ServiceError(
+          "remediator_general_comments must be a string or null."
+      )
+    normalized_fields["remediator_general_comments"] = (
+        value.strip() or None if value is not None else None
+    )
+
+  if "remediator_estimate_notes" in updates:
+    notes = updates["remediator_estimate_notes"]
+    if notes is not None:
+      if not isinstance(notes, str):
+        raise ServiceError(
+            "remediator_estimate_notes must be a JSON string or null."
+        )
+      try:
+        json.loads(notes, parse_constant=_reject_json_constant)
+      except ValueError as exc:
+        raise ServiceError(
+            "remediator_estimate_notes must contain valid JSON."
+        ) from exc
+      normalized_fields["remediator_estimate_notes"] = notes
+    else:
+      normalized_fields["remediator_estimate_notes"] = None
 
   if normalized_name is not None:
     company.name = normalized_name

@@ -23,6 +23,9 @@ class Company(db.Model):
   contact_email = db.Column(db.String(255), nullable=True)
   registration_id = db.Column(db.String(100), nullable=True)
   logo_path = db.Column(db.String(1024), nullable=True)
+  remediator_estimate_introduction = db.Column(db.Text, nullable=True)
+  remediator_estimate_notes = db.Column(db.Text, nullable=True)
+  remediator_general_comments = db.Column(db.Text, nullable=True)
 
   users = db.relationship("User", back_populates="company", lazy=True)
   created_projects = db.relationship(

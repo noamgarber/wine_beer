@@ -15,7 +15,7 @@ def entity_type_to_dict(entity_type: EntityType) -> dict:
 
 
 def company_to_dict(company: Company) -> dict:
-  return {
+  result = {
       "id": company.id,
       "name": company.name,
       "entity_type": entity_type_to_dict(company.entity_type),
@@ -36,6 +36,17 @@ def company_to_dict(company: Company) -> dict:
           else None
       ),
   }
+  if company.entity_type.code == "remediator":
+    result["remediator_estimate_introduction"] = (
+        company.remediator_estimate_introduction
+    )
+    result["remediator_estimate_notes"] = (
+        company.remediator_estimate_notes
+    )
+    result["remediator_general_comments"] = (
+        company.remediator_general_comments
+    )
+  return result
 
 
 def user_to_dict(user: User, include_company: bool = True) -> dict:
