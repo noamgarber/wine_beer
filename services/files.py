@@ -1,12 +1,18 @@
 import os
+import uuid
 
 from integrations.ai_client import AIClient
 from models import Company, Project, ProjectFile, db
+from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.utils import secure_filename
 
 
 class FileManagerError(Exception):
   """Raised when file validation, processing, or lookup fails."""
+
+  def __init__(self, message: str, status_code: int = 400) -> None:
+    super().__init__(message)
+    self.status_code = status_code
 
 
 class FileManager:
@@ -138,6 +144,71 @@ class FileManager:
     db.session.add(record)
     db.session.commit()
     return record
+
+  def delete_project_file(
+      self, company_id: str, project_id: str, file_id: str
+  ) -> None:
+    if self._company_project(company_id, project_id) is None:
+      raise FileManagerError("Project not found.", 404)
+    record = self._company_project_file(company_id, project_id, file_id)
+    if record is None:
+      raise FileManagerError("File not found in this project.", 404)
+
+    file_paths = [(record.file_path, False)]
+    if record.processed_file_path:
+      file_paths.append((record.processed_file_path, True))
+    if any(
+        not self._project_file_is_inside(
+            path,
+            project_id,
+            processed=processed,
+        )
+        for path, processed in file_paths
+    ):
+      raise FileManagerError("Stored file path is outside the project.", 500)
+
+    staged_files = []
+    for path in dict.fromkeys(path for path, _ in file_paths):
+      if not os.path.lexists(path):
+        continue
+      if not os.path.isfile(path) and not os.path.islink(path):
+        raise FileManagerError("Stored project path is not a file.", 500)
+      staged_path = f"{path}.deleting-{uuid.uuid4().hex}"
+      try:
+        os.replace(path, staged_path)
+      except OSError as exc:
+        self._restore_staged_files(staged_files)
+        raise FileManagerError("Could not remove project files.", 500) from exc
+      staged_files.append((path, staged_path))
+
+    db.session.delete(record)
+    try:
+      db.session.commit()
+    except SQLAlchemyError as exc:
+      db.session.rollback()
+      self._restore_staged_files(staged_files)
+      raise FileManagerError(
+          "Could not remove the project file record.", 500
+      ) from exc
+
+    for _, staged_path in staged_files:
+      try:
+        os.remove(staged_path)
+      except OSError as exc:
+        raise FileManagerError(
+            "Project file record was removed, but stored file cleanup failed.",
+            500,
+        ) from exc
+
+  @staticmethod
+  def _restore_staged_files(staged_files: list[tuple[str, str]]) -> None:
+    for original_path, staged_path in reversed(staged_files):
+      try:
+        os.replace(staged_path, original_path)
+      except OSError as exc:
+        raise FileManagerError(
+            "Could not restore project files after a failed deletion.", 500
+        ) from exc
 
   def process_project_file(
       self, company_id: str, project_id: str, file_id: str

@@ -547,6 +547,22 @@ def create_api_blueprint(
       return jsonify({"error": str(exc)}), 400
     return jsonify({"file": project_file_to_dict(project_file)}), 201
 
+  @api_blueprint.delete(
+      "/projects/<uuid:project_id>/files/<uuid:file_id>"
+  )
+  @api_login_required
+  @company_admin_required
+  def delete_project_file(project_id: UUID, file_id: UUID):
+    try:
+      file_manager.delete_project_file(
+          session["user"]["company"]["id"],
+          str(project_id),
+          str(file_id),
+      )
+    except FileManagerError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
+    return jsonify({"deleted": True}), 200
+
   @api_blueprint.post(
       "/projects/<uuid:project_id>/files/<uuid:file_id>/process"
   )
