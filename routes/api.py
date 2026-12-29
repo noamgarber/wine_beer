@@ -1,3 +1,4 @@
+import json
 import logging
 from uuid import UUID
 
@@ -42,6 +43,7 @@ from .serializers import (
     project_file_to_dict,
     project_company_to_dict,
     project_to_dict,
+    estimate_to_dict,
     user_to_dict,
 )
 
@@ -426,6 +428,83 @@ def create_api_blueprint(
     return jsonify({
         "project": project_to_dict(project),
     }), 200
+
+  @api_blueprint.get("/projects/<uuid:project_id>/estimates")
+  @api_login_required
+  def list_project_estimates(project_id: UUID):
+    try:
+      estimates = project_service.list_estimates(
+          session["user"]["company"]["id"], str(project_id)
+      )
+    except ServiceError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
+    return jsonify({
+        "estimates": [estimate_to_dict(estimate) for estimate in estimates]
+    }), 200
+
+  @api_blueprint.get(
+      "/projects/<uuid:project_id>/estimates/<uuid:estimate_id>"
+  )
+  @api_login_required
+  def get_project_estimate(project_id: UUID, estimate_id: UUID):
+    try:
+      estimate = project_service.get_estimate(
+          session["user"]["company"]["id"],
+          str(project_id),
+          str(estimate_id),
+      )
+    except ServiceError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
+    return jsonify({"estimate": estimate_to_dict(estimate)}), 200
+
+  @api_blueprint.post("/projects/<uuid:project_id>/estimates")
+  @api_login_required
+  def save_project_estimate(project_id: UUID):
+    company_id = session["user"]["company"]["id"]
+    project_id = str(project_id)
+    if request.is_json:
+      data = _json_object()
+      if data is None:
+        return jsonify({"error": "A JSON object is required."}), 400
+      estimate_id = data.get("id")
+      scope_of_work = data.get("scope_of_work")
+      status = data.get("status")
+      html = data.get("html")
+    else:
+      data = request.form
+      estimate_id = data.get("id")
+      scope_raw = data.get("scope_of_work")
+      scope_of_work = None
+      if scope_raw is not None:
+        try:
+          scope_of_work = json.loads(scope_raw)
+        except json.JSONDecodeError:
+          return jsonify({"error": "scope_of_work must be valid JSON."}), 400
+      status = data.get("status")
+      html = data.get("html")
+
+    if estimate_id is not None and (
+        not isinstance(estimate_id, str) or not estimate_id.strip()
+    ):
+      return jsonify({"error": "id must be a non-empty string."}), 400
+    if status is not None and not isinstance(status, str):
+      return jsonify({"error": "status must be a string."}), 400
+    if html is not None and not isinstance(html, str):
+      return jsonify({"error": "html must be a string."}), 400
+    try:
+      estimate = project_service.save_estimate(
+          company_id,
+          project_id,
+          estimate_id=estimate_id,
+          scope_of_work=scope_of_work,
+          status=status,
+          html=html,
+      )
+    except ServiceError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
+    except FileManagerError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
+    return jsonify({"estimate": estimate_to_dict(estimate)}), 200
 
   @api_blueprint.get(
       "/projects/<uuid:project_id>/scope-of-work"

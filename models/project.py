@@ -55,6 +55,9 @@ class Project(db.Model):
       lazy=True,
   )
   files = db.relationship("ProjectFile", back_populates="project", lazy=True)
+  estimates = db.relationship(
+      "Estimate", back_populates="project", lazy=True
+  )
 
   def __repr__(self) -> str:
     return f"<Project {self.id} {self.name}>"
@@ -82,3 +85,30 @@ class ProjectFile(db.Model):
 
   def __repr__(self) -> str:
     return f"<ProjectFile {self.id} {self.file_name}>"
+
+
+class Estimate(db.Model):
+  __tablename__ = "estimates"
+
+  id = db.Column(
+      db.String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+  )
+  project_id = db.Column(
+      db.String(36), db.ForeignKey("projects.id"), nullable=False, index=True
+  )
+  scope_of_work_json = db.Column(db.Text, nullable=False, default="{}")
+  status = db.Column(db.String(50), nullable=False, default="draft")
+  estimate_html = db.Column(db.Text, nullable=False, default="")
+  estimate_group_id = db.Column(
+      db.String(36), nullable=False, index=True
+  )
+  version = db.Column(db.Integer, nullable=False, default=1)
+  created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+  updated_at = db.Column(
+      db.DateTime, nullable=False, default=utc_now, onupdate=utc_now
+  )
+
+  project = db.relationship("Project", back_populates="estimates")
+
+  def __repr__(self) -> str:
+    return f"<Estimate {self.id} {self.status}>"
