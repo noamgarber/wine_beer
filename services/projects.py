@@ -269,12 +269,12 @@ class ProjectService:
       raise ServiceError("Estimate not found.", 404)
     return estimate
 
-  def save_estimate(
+  def create_estimate(
       self,
       company_id: str,
       project_id: str,
       *,
-      estimate_id: str | None = None,
+      source_estimate_id: str | None = None,
       scope_of_work=None,
       status: str | None = None,
       html: str | None = None,
@@ -283,9 +283,9 @@ class ProjectService:
     if project is None:
       raise ServiceError("Project not found.", 404)
 
-    if estimate_id:
+    if source_estimate_id:
       source = Estimate.query.filter_by(
-          id=estimate_id, project_id=project_id
+          id=source_estimate_id, project_id=project_id
       ).first()
       if source is None:
         raise ServiceError("Estimate not found.", 404)
@@ -335,6 +335,51 @@ class ProjectService:
         raise ServiceError("status must be 50 characters or fewer.")
       estimate.status = status
 
+    if html is not None:
+      estimate.estimate_html = html
+
+    try:
+      db.session.commit()
+    except SQLAlchemyError:
+      db.session.rollback()
+      raise
+
+    return estimate
+
+  def update_estimate(
+      self,
+      company_id: str,
+      project_id: str,
+      estimate_id: str,
+      *,
+      scope_of_work=None,
+      status: str | None = None,
+      html: str | None = None,
+  ) -> Estimate:
+    estimate = self.get_estimate(company_id, project_id, estimate_id)
+
+    scope_of_work_json = None
+    if scope_of_work is not None:
+      try:
+        scope_of_work_json = json.dumps(scope_of_work, allow_nan=False)
+      except (TypeError, ValueError) as exc:
+        raise ServiceError(
+            "scope_of_work must be JSON serializable."
+        ) from exc
+
+    if status is not None:
+      if not isinstance(status, str):
+        raise ServiceError("status must be a string.")
+      status = status.strip()
+      if not status:
+        raise ServiceError("status is required.")
+      if len(status) > 50:
+        raise ServiceError("status must be 50 characters or fewer.")
+
+    if scope_of_work_json is not None:
+      estimate.scope_of_work_json = scope_of_work_json
+    if status is not None:
+      estimate.status = status
     if html is not None:
       estimate.estimate_html = html
 
