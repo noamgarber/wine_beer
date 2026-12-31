@@ -31,7 +31,11 @@ from services.companies import (
     update_company_settings,
     update_company_user,
 )
-from services.projects import ProjectService
+from services.projects import (
+    ESTIMATE_STATUSES,
+    EstimateStatusError,
+    ProjectService,
+)
 from .decorators import (
     api_login_required,
     company_admin_required,
@@ -121,7 +125,7 @@ def _estimate_payload(
           "source_estimate_id is only accepted when creating an estimate."
       )
   if status is not None and not isinstance(status, str):
-    raise ServiceError("status must be a string.")
+    raise EstimateStatusError("status must be a string.")
   if html is not None and not isinstance(html, str):
     raise ServiceError("html must be a string.")
   return source_estimate_id, scope_of_work, status, html
@@ -521,6 +525,11 @@ def create_api_blueprint(
           status=status,
           html=html,
       )
+    except EstimateStatusError as exc:
+      return jsonify({
+          "error": str(exc),
+          "valid_statuses": list(ESTIMATE_STATUSES),
+      }), exc.status_code
     except ServiceError as exc:
       return jsonify({"error": str(exc)}), exc.status_code
     except FileManagerError as exc:
@@ -543,9 +552,30 @@ def create_api_blueprint(
           status=status,
           html=html,
       )
+    except EstimateStatusError as exc:
+      return jsonify({
+          "error": str(exc),
+          "valid_statuses": list(ESTIMATE_STATUSES),
+      }), exc.status_code
     except ServiceError as exc:
       return jsonify({"error": str(exc)}), exc.status_code
     return jsonify({"estimate": estimate_to_dict(estimate)}), 200
+
+  @api_blueprint.delete(
+      "/projects/<uuid:project_id>/estimates/<uuid:estimate_id>"
+  )
+  @api_login_required
+  @remediator_company_required
+  def delete_project_estimate(project_id: UUID, estimate_id: UUID):
+    try:
+      project_service.delete_estimate(
+          session["user"]["company"]["id"],
+          str(project_id),
+          str(estimate_id),
+      )
+    except ServiceError as exc:
+      return jsonify({"error": str(exc)}), exc.status_code
+    return jsonify({"deleted": True}), 200
 
   @api_blueprint.get(
       "/projects/<uuid:project_id>/scope-of-work"

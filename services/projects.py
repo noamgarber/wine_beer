@@ -12,6 +12,33 @@ from .files import FileManager, FileManagerError
 
 logger = logging.getLogger(__name__)
 
+ESTIMATE_STATUSES = (
+    "draft",
+    "proposed",
+    "changes_requested",
+    "approved",
+    "declined",
+    "superseded",
+)
+
+
+class EstimateStatusError(ServiceError):
+  pass
+
+
+def _normalize_estimate_status(status: str | None) -> str | None:
+  if status is None:
+    return None
+  if not isinstance(status, str):
+    raise EstimateStatusError("status must be a string.")
+  status = status.strip().lower()
+  if not status:
+    raise EstimateStatusError("status cannot be empty.")
+  if status not in ESTIMATE_STATUSES:
+    raise EstimateStatusError("Invalid estimate status.")
+  return status
+
+
 MOCK_SCOPE_OF_WORK = {
     "notes": [
       "some fake notes about the scope of work for this project. This is just a mock example and not real data."
@@ -283,12 +310,15 @@ class ProjectService:
     if project is None:
       raise ServiceError("Project not found.", 404)
 
+    status = _normalize_estimate_status(status)
+
     if source_estimate_id:
       source = Estimate.query.filter_by(
           id=source_estimate_id, project_id=project_id
       ).first()
       if source is None:
         raise ServiceError("Estimate not found.", 404)
+      source_status = _normalize_estimate_status(source.status)
       latest = (
           Estimate.query.filter_by(
               estimate_group_id=source.estimate_group_id
@@ -302,9 +332,13 @@ class ProjectService:
           estimate_group_id=source.estimate_group_id,
           version=(latest.version + 1) if latest else source.version + 1,
           scope_of_work_json=source.scope_of_work_json,
-          status=source.status,
+          status=source_status,
           estimate_html=source.estimate_html,
       )
+      if status == "draft" and source_status != "draft":
+        raise ServiceError(
+            "An estimate version cannot return to draft.", 409
+        )
     else:
       estimate_id = str(uuid.uuid4())
       estimate = Estimate(
@@ -313,31 +347,22 @@ class ProjectService:
           estimate_group_id=estimate_id,
           version=1,
       )
-    db.session.add(estimate)
-    db.session.flush()
 
+    scope_of_work_json = None
     if scope_of_work is not None:
       try:
-        estimate.scope_of_work_json = json.dumps(
-            scope_of_work, allow_nan=False
-        )
+        scope_of_work_json = json.dumps(scope_of_work, allow_nan=False)
       except (TypeError, ValueError) as exc:
-        db.session.rollback()
         raise ServiceError("scope_of_work must be JSON serializable.") from exc
 
+    if scope_of_work_json is not None:
+      estimate.scope_of_work_json = scope_of_work_json
     if status is not None:
-      status = status.strip()
-      if not status:
-        db.session.rollback()
-        raise ServiceError("status is required.")
-      if len(status) > 50:
-        db.session.rollback()
-        raise ServiceError("status must be 50 characters or fewer.")
       estimate.status = status
-
     if html is not None:
       estimate.estimate_html = html
 
+    db.session.add(estimate)
     try:
       db.session.commit()
     except SQLAlchemyError:
@@ -357,6 +382,8 @@ class ProjectService:
       html: str | None = None,
   ) -> Estimate:
     estimate = self.get_estimate(company_id, project_id, estimate_id)
+    if estimate.status.strip().lower() != "draft":
+      raise ServiceError("Only draft estimates can be edited.", 409)
 
     scope_of_work_json = None
     if scope_of_work is not None:
@@ -367,14 +394,7 @@ class ProjectService:
             "scope_of_work must be JSON serializable."
         ) from exc
 
-    if status is not None:
-      if not isinstance(status, str):
-        raise ServiceError("status must be a string.")
-      status = status.strip()
-      if not status:
-        raise ServiceError("status is required.")
-      if len(status) > 50:
-        raise ServiceError("status must be 50 characters or fewer.")
+    status = _normalize_estimate_status(status)
 
     if scope_of_work_json is not None:
       estimate.scope_of_work_json = scope_of_work_json
@@ -390,6 +410,20 @@ class ProjectService:
       raise
 
     return estimate
+
+  def delete_estimate(
+      self, company_id: str, project_id: str, estimate_id: str
+  ) -> None:
+    estimate = self.get_estimate(company_id, project_id, estimate_id)
+    if estimate.status.strip().lower() != "draft":
+      raise ServiceError("Only draft estimates can be deleted.", 409)
+
+    db.session.delete(estimate)
+    try:
+      db.session.commit()
+    except SQLAlchemyError:
+      db.session.rollback()
+      raise
 
   def get_mock_scope_of_work(self, project_id: str) -> dict:
     return {"project_id": project_id, **MOCK_SCOPE_OF_WORK}
