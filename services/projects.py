@@ -1,9 +1,11 @@
 import json
 import logging
 import re
+import uuid
 
 from integrations.ai_client import AIClientError
-from models import Company, Project, ProjectFile, db
+from models import Company, Estimate, Project, ProjectFile, db
+from sqlalchemy.exc import SQLAlchemyError
 
 from . import ServiceError
 from .files import FileManager, FileManagerError
@@ -241,6 +243,108 @@ class ProjectService:
         Project.id == project_id,
         Project.companies.any(Company.id == company_id),
     ).first()
+
+  def list_estimates(
+      self, company_id: str, project_id: str
+  ) -> list[Estimate]:
+    project = self.get_project_for_company(company_id, project_id)
+    if project is None:
+      raise ServiceError("Project not found.", 404)
+    return (
+        Estimate.query.filter_by(project_id=project_id)
+        .order_by(Estimate.updated_at.desc(), Estimate.id.desc())
+        .all()
+    )
+
+  def get_estimate(
+      self, company_id: str, project_id: str, estimate_id: str
+  ) -> Estimate:
+    project = self.get_project_for_company(company_id, project_id)
+    if project is None:
+      raise ServiceError("Project not found.", 404)
+    estimate = Estimate.query.filter_by(
+        id=estimate_id, project_id=project_id
+    ).first()
+    if estimate is None:
+      raise ServiceError("Estimate not found.", 404)
+    return estimate
+
+  def save_estimate(
+      self,
+      company_id: str,
+      project_id: str,
+      *,
+      estimate_id: str | None = None,
+      scope_of_work=None,
+      status: str | None = None,
+      html: str | None = None,
+  ) -> Estimate:
+    project = self.get_project_for_company(company_id, project_id)
+    if project is None:
+      raise ServiceError("Project not found.", 404)
+
+    if estimate_id:
+      source = Estimate.query.filter_by(
+          id=estimate_id, project_id=project_id
+      ).first()
+      if source is None:
+        raise ServiceError("Estimate not found.", 404)
+      latest = (
+          Estimate.query.filter_by(
+              estimate_group_id=source.estimate_group_id
+          )
+          .order_by(Estimate.version.desc())
+          .first()
+      )
+      estimate = Estimate(
+          id=str(uuid.uuid4()),
+          project_id=project_id,
+          estimate_group_id=source.estimate_group_id,
+          version=(latest.version + 1) if latest else source.version + 1,
+          scope_of_work_json=source.scope_of_work_json,
+          status=source.status,
+          estimate_html=source.estimate_html,
+      )
+    else:
+      estimate_id = str(uuid.uuid4())
+      estimate = Estimate(
+          id=estimate_id,
+          project_id=project_id,
+          estimate_group_id=estimate_id,
+          version=1,
+      )
+    db.session.add(estimate)
+    db.session.flush()
+
+    if scope_of_work is not None:
+      try:
+        estimate.scope_of_work_json = json.dumps(
+            scope_of_work, allow_nan=False
+        )
+      except (TypeError, ValueError) as exc:
+        db.session.rollback()
+        raise ServiceError("scope_of_work must be JSON serializable.") from exc
+
+    if status is not None:
+      status = status.strip()
+      if not status:
+        db.session.rollback()
+        raise ServiceError("status is required.")
+      if len(status) > 50:
+        db.session.rollback()
+        raise ServiceError("status must be 50 characters or fewer.")
+      estimate.status = status
+
+    if html is not None:
+      estimate.estimate_html = html
+
+    try:
+      db.session.commit()
+    except SQLAlchemyError:
+      db.session.rollback()
+      raise
+
+    return estimate
 
   def get_mock_scope_of_work(self, project_id: str) -> dict:
     return {"project_id": project_id, **MOCK_SCOPE_OF_WORK}

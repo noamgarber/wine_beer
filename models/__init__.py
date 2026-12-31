@@ -1,4 +1,4 @@
-from .project import Project, ProjectFile
+from .project import Estimate, Project, ProjectFile
 from .company import Company
 from .entity_type import EntityType
 from .role import Role, seed_default_roles
@@ -6,6 +6,7 @@ from .user import User, db
 
 __all__ = [
     "Company",
+    "Estimate",
     "EntityType",
     "Project",
     "ProjectFile",

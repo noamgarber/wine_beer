@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 import json
 import os
 
-from models import Company, EntityType, Project, ProjectFile, User
+from models import Company, EntityType, Estimate, Project, ProjectFile, User
 
 
 def entity_type_to_dict(entity_type: EntityType) -> dict:
@@ -130,4 +130,24 @@ def project_file_to_dict(project_file: ProjectFile) -> dict:
           else None
       ),
       "processed_report": processed_report,
+  }
+
+
+def estimate_to_dict(estimate: Estimate) -> dict:
+  scope_of_work = None
+  if estimate.scope_of_work_json:
+    try:
+      scope_of_work = json.loads(estimate.scope_of_work_json)
+    except json.JSONDecodeError:
+      scope_of_work = {"text": estimate.scope_of_work_json}
+  return {
+      "id": estimate.id,
+      "project_id": estimate.project_id,
+      "scope_of_work": scope_of_work,
+      "status": estimate.status,
+      "html": estimate.estimate_html,
+      "estimate_group_id": estimate.estimate_group_id,
+      "version": estimate.version,
+      "created_at": iso_utc(estimate.created_at),
+      "updated_at": iso_utc(estimate.updated_at),
   }
